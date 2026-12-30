@@ -1,0 +1,458 @@
+import { loadDb, updateDb, nextId, logActivity } from '../storage/db';
+
+export function getMastersSnapshot() {
+  const db = loadDb();
+  return {
+    settings: db.settings,
+    units: db.units || [],
+    materialTypes: db.material_types || [],
+    materialGroups: db.material_groups || [],
+    rmGroups: db.rm_groups || [],
+    materials: db.materials || [],
+    rawMaterials: db.raw_materials || [],
+    vendors: db.vendors || [],
+    locations: db.locations || [],
+    jobParties: db.job_parties || [],
+    termsAndConditions: db.terms_and_conditions || [],
+  };
+}
+
+export function setCurrentRole(role) {
+  return updateDb((db) => {
+    db.settings.current_role = role;
+  });
+}
+
+export function updateSettings(patch) {
+  return updateDb((db) => {
+    db.settings = { ...db.settings, ...patch };
+    logActivity(db, 'Admin', 'Settings', 'Updated ERP settings');
+  });
+}
+
+export function createSimpleMaster(collection, fieldName, value, extra = {}) {
+  const trimmed = (value || '').trim();
+  if (!trimmed) throw new Error('Name is required.');
+  return updateDb((db) => {
+    const list = db[collection] || [];
+    const exists = list.some((x) => (x[fieldName] || '').toLowerCase() === trimmed.toLowerCase());
+    if (exists) throw new Error(`"${trimmed}" already exists.`);
+    const item = { id: nextId(list), [fieldName]: trimmed, ...extra };
+    db[collection] = [...list, item];
+    return item;
+  });
+}
+
+export function deleteSimpleMaster(collection, id) {
+  return updateDb((db) => {
+    db[collection] = (db[collection] || []).filter((x) => x.id !== Number(id));
+  });
+}
+
+export function validateAndBuildMaterial(db, payload, editId = null) {
+  const mType = (payload.material_type || '').trim();
+  if (!mType) throw new Error('Material Type is required.');
+  if (!(payload.material_name || '').trim()) throw new Error('Material Name is required.');
+
+  const isFG = mType.toLowerCase().includes('finish');
+  const isRM = mType === 'Raw Materials' || mType.toLowerCase().includes('raw');
+
+  let finalCode = (payload.material_code || '').trim();
+  if (isFG) {
+    const pCode = (payload.product_code || '').trim().toUpperCase();
+    const cCode = (payload.color_code || '').trim();
+    if (!pCode) throw new Error('Product code is required for Finished Goods (e.g. SI0033).');
+    if (!/^\d{2}$/.test(cCode)) throw new Error('Color code must be 2 digits (e.g. 01).');
+    finalCode = `${pCode}${cCode}`;
+  } else if (isRM) {
+    if (!/^\d{3}$/.test(finalCode)) {
+      throw new Error('RM Code must be exactly 3 numeric digits (e.g. 001, 042).');
+    }
+  } else if (!finalCode) {
+    throw new Error('Material Code is required.');
+  }
+
+  const dup = (db.materials || []).find(
+    (m) => m.material_code.toLowerCase() === finalCode.toLowerCase() && m.id !== Number(editId)
+  );
+  if (dup) throw new Error(`Material code "${finalCode}" already exists (${dup.material_name}).`);
+
+  const typeObj = (db.material_types || []).find((t) => t.material_type_name === mType);
+  const unitObj = (db.units || []).find((u) => u.id === Number(payload.unit_id));
+  const grpObj = (db.material_groups || []).find((g) => g.id === Number(payload.material_group_id));
+
+  return {
+    material_code: finalCode,
+    prefix: payload.prefix || typeObj?.prefix || '',
+    material_name: payload.material_name.trim(),
+    unit_id: unitObj ? unitObj.id : null,
+    unit_name: unitObj ? unitObj.unit_name : (payload.unit_name || ''),
+    hsn_code: (payload.hsn_code || '').trim(),
+    material_group_id: grpObj ? grpObj.id : null,
+    material_group_name: grpObj ? grpObj.material_group_name : '',
+    material_type: mType,
+    product_code: isFG ? (payload.product_code || '').trim().toUpperCase() : '',
+    color: (payload.color || '').trim(),
+    color_code: isFG ? (payload.color_code || '').trim() : '',
+    gst_percent: String(payload.gst_percent ?? '18'),
+    self_val: Number(payload.self_val) || 0,
+    purchase_val: Number(payload.purchase_val) || 0,
+    minimum_quantity: Number(payload.minimum_quantity) || 0,
+    details: (payload.details || '').trim(),
+    remarks: (payload.remarks || '').trim(),
+    active: payload.active !== undefined ? Boolean(payload.active) : true,
+  };
+}
+
+export function saveMaterial(payload, editId = null) {
+  return updateDb((db) => {
+    const built = validateAndBuildMaterial(db, payload, editId);
+    if (editId) {
+      const idx = db.materials.findIndex((m) => m.id === Number(editId));
+      if (idx === -1) throw new Error('Material not found.');
+      db.materials[idx] = { ...db.materials[idx], ...built };
+      logActivity(db, 'Master Admin', 'Material Master', `Updated material ${built.material_code} - ${built.material_name}`);
+      return db.materials[idx];
+    }
+    const created = {
+      id: nextId(db.materials),
+      ...built,
+      created_at: new Date().toISOString(),
+    };
+    db.materials.unshift(created);
+    logActivity(db, 'Master Admin', 'Material Master', `Created material ${created.material_code} - ${created.material_name}`);
+    return created;
+  });
+}
+
+export function toggleMaterialActive(id) {
+  return updateDb((db) => {
+    const mat = db.materials.find((m) => m.id === Number(id));
+    if (!mat) throw new Error('Material not found.');
+    mat.active = !mat.active;
+    return mat;
+  });
+}
+
+export function deleteMaterial(id) {
+  return updateDb((db) => {
+    const numId = Number(id);
+    const usedInPr = (db.purchase_requisitions || []).some((pr) =>
+      pr.items.some((it) => it.material_id === numId)
+    );
+    const usedInPo = (db.purchase_orders || []).some((po) =>
+      po.items.some((it) => it.material_id === numId)
+    );
+    const usedInStock = (db.stock_batches || []).some((b) => b.material_id === numId);
+    if (usedInPr || usedInPo || usedInStock) {
+      throw new Error('Cannot delete: material has linked PR, PO, or Stock history. Deactivate it instead.');
+    }
+    db.materials = db.materials.filter((m) => m.id !== numId);
+    db.raw_materials = db.raw_materials.filter((rm) => rm.material_id !== numId);
+  });
+}
+
+export function saveRawMaterial(payload, editId = null) {
+  return updateDb((db) => {
+    const grade = (payload.grade || '').trim();
+    if (!grade) throw new Error('Grade is required.');
+    const matId = Number(payload.material_id) || null;
+    if (!matId) throw new Error('Linked Raw Material item is required.');
+
+    const dup = (db.raw_materials || []).find(
+      (r) => r.material_id === matId && r.grade.toLowerCase() === grade.toLowerCase() && r.id !== Number(editId)
+    );
+    if (dup) throw new Error(`Grade "${grade}" already exists for this material.`);
+
+    const rec = {
+      material_id: matId,
+      rm_group_id: Number(payload.rm_group_id) || null,
+      grade,
+      minimum_balance: Number(payload.minimum_balance) || 0,
+      ready_for_purchase: Boolean(payload.ready_for_purchase),
+      remark: (payload.remark || '').trim(),
+    };
+
+    if (editId) {
+      const idx = db.raw_materials.findIndex((r) => r.id === Number(editId));
+      if (idx === -1) throw new Error('Raw Material record not found.');
+      db.raw_materials[idx] = { ...db.raw_materials[idx], ...rec };
+      return db.raw_materials[idx];
+    }
+
+    const created = {
+      id: nextId(db.raw_materials),
+      ...rec,
+      created_at: new Date().toISOString(),
+    };
+    db.raw_materials.unshift(created);
+    logActivity(db, 'Master Admin', 'Raw Material Master', `Added RM grade ${grade}`);
+    return created;
+  });
+}
+
+export function deleteRawMaterial(id) {
+  return updateDb((db) => {
+    db.raw_materials = db.raw_materials.filter((r) => r.id !== Number(id));
+  });
+}
+
+export function saveVendor(payload, editId = null) {
+  return updateDb((db) => {
+    const vendorName = (payload.vendor_name || '').trim();
+    const vendorCode = (payload.vendor_code || '').trim().toUpperCase();
+    if (!vendorName || !vendorCode) throw new Error('Vendor Code and Vendor Name are required.');
+
+    const dup = (db.vendors || []).find(
+      (v) => v.vendor_code.toLowerCase() === vendorCode.toLowerCase() && v.id !== Number(editId)
+    );
+    if (dup) throw new Error(`Vendor code "${vendorCode}" already exists.`);
+
+    const rec = {
+      vendor_code: vendorCode,
+      vendor_name: vendorName,
+      contact_name: (payload.contact_name || '').trim(),
+      contact_phone: (payload.contact_phone || '').trim(),
+      contact_email: (payload.contact_email || '').trim(),
+      gst_no: (payload.gst_no || '').trim().toUpperCase(),
+      pan_no: (payload.pan_no || '').trim().toUpperCase(),
+      state: (payload.state || '').trim(),
+      state_code: (payload.state_code || '').trim(),
+      address: (payload.address || '').trim(),
+      currency: payload.currency || 'INR',
+      payment_terms: payload.payment_terms || 'Net 30 Days',
+      lead_time_days: Number(payload.lead_time_days) || 5,
+      vendor_status: payload.vendor_status || 'Approved',
+      bank_name: (payload.bank_name || '').trim(),
+      bank_account_number: (payload.bank_account_number || '').trim(),
+      bank_ifsc: (payload.bank_ifsc || '').trim().toUpperCase(),
+      active: payload.active !== undefined ? Boolean(payload.active) : true,
+    };
+
+    if (editId) {
+      const idx = db.vendors.findIndex((v) => v.id === Number(editId));
+      if (idx === -1) throw new Error('Vendor not found.');
+      db.vendors[idx] = { ...db.vendors[idx], ...rec };
+      return db.vendors[idx];
+    }
+
+    const created = { id: nextId(db.vendors), ...rec };
+    db.vendors.unshift(created);
+    logActivity(db, 'Master Admin', 'Vendor Master', `Created vendor ${vendorCode} - ${vendorName}`);
+    return created;
+  });
+}
+
+export function deleteVendor(id) {
+  return updateDb((db) => {
+    const numId = Number(id);
+    const hasPo = (db.purchase_orders || []).some((po) => po.vendor_id === numId);
+    if (hasPo) throw new Error('Cannot delete vendor with existing Purchase Orders.');
+    db.vendors = db.vendors.filter((v) => v.id !== numId);
+  });
+}
+
+export function findSimilarMaterials(nameQuery) {
+  const q = (nameQuery || '').trim().toLowerCase();
+  if (q.length < 3) return [];
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const db = loadDb();
+  return (db.materials || [])
+    .filter((m) => {
+      const hay = `${m.material_code} ${m.material_name} ${m.material_type}`.toLowerCase();
+      return tokens.some((t) => hay.includes(t));
+    })
+    .slice(0, 5);
+}
+
+export function suggestNextRmCode() {
+  const db = loadDb();
+  const rmCodes = (db.materials || [])
+    .filter((m) => m.material_type === 'Raw Materials' && /^\d{3}$/.test(m.material_code))
+    .map((m) => parseInt(m.material_code, 10));
+  const next = rmCodes.length > 0 ? Math.max(...rmCodes) + 1 : 1;
+  return String(next).padStart(3, '0');
+}
+
+export function suggestNextMaterialCode(materialType) {
+  const db = loadDb();
+  if (materialType === 'Raw Materials') return suggestNextRmCode();
+  const typeObj = (db.material_types || []).find((t) => t.material_type_name === materialType);
+  const prefix = typeObj?.prefix || 'MAT';
+  const count = (db.materials || []).filter((m) => m.material_type === materialType).length + 1;
+  return `${prefix}-${String(count).padStart(4, '0')}`;
+}
+
+/**
+ * Promotes a Provisional Stockable line (PROV-XXXX) into an official Material Master
+ * (plus Raw Material Master grade if Raw Materials), or maps it to an existing Material Master,
+ * and retroactively updates all linked PR and PO lines so GRN & Stock Book have full traceability.
+ */
+export function promoteProvisionalLine({
+  provisionalCode,
+  mode, // 'new' | 'map_existing'
+  newMaterialPayload,
+  rawMaterialGradePayload,
+  existingMaterialId,
+  existingGrade,
+  actorName = 'Master Admin',
+}) {
+  if (!provisionalCode) throw new Error('Provisional code is required.');
+
+  return updateDb((db) => {
+    let targetMaterial = null;
+    let targetRawMaterial = null;
+    let finalGrade = existingGrade || '';
+
+    if (mode === 'new') {
+      const built = validateAndBuildMaterial(db, newMaterialPayload);
+      targetMaterial = {
+        id: nextId(db.materials),
+        ...built,
+        created_at: new Date().toISOString(),
+      };
+      db.materials.unshift(targetMaterial);
+
+      if (targetMaterial.material_type === 'Raw Materials' && rawMaterialGradePayload?.grade?.trim()) {
+        const grade = rawMaterialGradePayload.grade.trim();
+        targetRawMaterial = {
+          id: nextId(db.raw_materials),
+          material_id: targetMaterial.id,
+          rm_group_id: Number(rawMaterialGradePayload.rm_group_id) || null,
+          grade,
+          minimum_balance: Number(rawMaterialGradePayload.minimum_balance) || 0,
+          ready_for_purchase: true,
+          remark: rawMaterialGradePayload.remark || `Promoted from ${provisionalCode}`,
+          created_at: new Date().toISOString(),
+        };
+        db.raw_materials.unshift(targetRawMaterial);
+        finalGrade = grade;
+      }
+    } else if (mode === 'map_existing') {
+      targetMaterial = (db.materials || []).find((m) => m.id === Number(existingMaterialId));
+      if (!targetMaterial) throw new Error('Selected existing material not found.');
+      if (targetMaterial.material_type === 'Raw Materials' && finalGrade) {
+        targetRawMaterial = (db.raw_materials || []).find(
+          (r) => r.material_id === targetMaterial.id && r.grade === finalGrade
+        );
+      }
+    } else {
+      throw new Error('Invalid promotion mode.');
+    }
+
+    const promoStatus = mode === 'new' ? 'promoted' : 'mapped_existing';
+    const now = new Date().toISOString();
+
+    // Retroactively backfill all PR lines sharing this provisional_code
+    (db.purchase_requisitions || []).forEach((pr) => {
+      pr.items.forEach((it) => {
+        if (it.provisional_code === provisionalCode) {
+          it.material_id = targetMaterial.id;
+          it.raw_material_id = targetRawMaterial ? targetRawMaterial.id : it.raw_material_id;
+          it.material_name = targetMaterial.material_name;
+          it.material_type = targetMaterial.material_type;
+          it.material_group_id = targetMaterial.material_group_id || it.material_group_id;
+          it.rm_group_id = targetRawMaterial?.rm_group_id || it.rm_group_id;
+          it.hsn_code = targetMaterial.hsn_code || it.hsn_code;
+          it.unit = targetMaterial.unit_name || it.unit;
+          it.gst_percent = targetMaterial.gst_percent || it.gst_percent;
+          it.minimum_quantity = targetMaterial.minimum_quantity ?? it.minimum_quantity;
+          it.grade = finalGrade || it.grade;
+          it.promotion_status = promoStatus;
+          it.promoted_material_id = targetMaterial.id;
+          it.promoted_at = now;
+          it.promoted_by = actorName;
+        }
+      });
+    });
+
+    // Retroactively backfill all RFQ lines sharing this provisional_code
+    (db.rfqs || []).forEach((rfq) => {
+      (rfq.lines || []).forEach((ln) => {
+        if (ln.provisional_code === provisionalCode) {
+          ln.material_id = targetMaterial.id;
+          ln.material_name = targetMaterial.material_name;
+          ln.material_type = targetMaterial.material_type;
+          ln.hsn_code = targetMaterial.hsn_code || ln.hsn_code;
+          ln.unit = targetMaterial.unit_name || ln.unit;
+          ln.gst_percent = targetMaterial.gst_percent || ln.gst_percent;
+          ln.grade = finalGrade || ln.grade;
+          ln.promotion_status = promoStatus;
+        }
+      });
+    });
+
+    // Retroactively backfill all PO lines sharing this provisional_code
+    (db.purchase_orders || []).forEach((po) => {
+      po.items.forEach((it) => {
+        if (it.provisional_code === provisionalCode) {
+          it.material_id = targetMaterial.id;
+          it.material_name = targetMaterial.material_name;
+          it.material_type = targetMaterial.material_type;
+          it.material_group_id = targetMaterial.material_group_id || it.material_group_id;
+          it.rm_group_id = targetRawMaterial?.rm_group_id || it.rm_group_id;
+          it.hsn_code = targetMaterial.hsn_code || it.hsn_code;
+          it.unit = targetMaterial.unit_name || it.unit;
+          it.grade = finalGrade || it.grade;
+          it.promotion_status = promoStatus;
+          it.promoted_material_id = targetMaterial.id;
+          it.promoted_at = now;
+          it.promoted_by = actorName;
+        }
+      });
+    });
+
+    logActivity(
+      db,
+      actorName,
+      'Pre-GRN Master Promotion',
+      `${provisionalCode} ${mode === 'new' ? 'promoted to new SKU' : 'mapped to'} ${targetMaterial.material_code} (${targetMaterial.material_name})`
+    );
+
+    return { targetMaterial, targetRawMaterial, promoStatus };
+  });
+}
+
+export function getProvisionalQueue() {
+  const db = loadDb();
+  const map = new Map();
+
+  (db.purchase_requisitions || []).forEach((pr) => {
+    pr.items.forEach((it) => {
+      if (it.item_mode === 'provisional_stock' && it.provisional_code) {
+        if (!map.has(it.provisional_code)) {
+          map.set(it.provisional_code, {
+            provisional_code: it.provisional_code,
+            material_name: it.material_name,
+            material_type: it.material_type,
+            material_group_id: it.material_group_id,
+            rm_group_id: it.rm_group_id,
+            grade: it.grade,
+            hsn_code: it.hsn_code,
+            unit: it.unit,
+            gst_percent: it.gst_percent,
+            minimum_quantity: it.minimum_quantity,
+            specs: it.specs,
+            promotion_status: it.promotion_status,
+            promoted_material_id: it.promoted_material_id || it.material_id || null,
+            pr_numbers: [],
+            po_numbers: [],
+          });
+        }
+        const entry = map.get(it.provisional_code);
+        if (!entry.pr_numbers.includes(pr.pr_number)) entry.pr_numbers.push(pr.pr_number);
+      }
+    });
+  });
+
+  (db.purchase_orders || []).forEach((po) => {
+    po.items.forEach((it) => {
+      if (it.provisional_code && map.has(it.provisional_code)) {
+        const entry = map.get(it.provisional_code);
+        if (!entry.po_numbers.includes(po.po_number)) entry.po_numbers.push(po.po_number);
+      }
+    });
+  });
+
+  return Array.from(map.values());
+}
