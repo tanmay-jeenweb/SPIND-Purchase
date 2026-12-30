@@ -734,16 +734,11 @@ export function validateAndBuildService(db, payload, editId = null) {
   );
   if (dup) throw new Error(`Service code "${serviceCode}" already exists (${dup.service_name}).`);
 
-  const unitObj = (db.units || []).find((u) => u.id === Number(payload.unit_id)) ||
-    (db.units || []).find((u) => u.unit_name === payload.unit_name);
-
   return {
     service_code: serviceCode,
     service_name: serviceName,
     service_type: serviceType,
     sac_code: (payload.sac_code || '').trim(),
-    unit_id: unitObj ? unitObj.id : null,
-    unit_name: unitObj ? unitObj.unit_name : (payload.unit_name || 'Job'),
     gst_percent: String(payload.gst_percent ?? '18'),
     default_rate: Number(payload.default_rate) || 0,
     expense_head: (payload.expense_head || '').trim(),
@@ -933,7 +928,6 @@ export function promoteProvisionalService({
           it.material_type = `Service (${targetService.service_type})`;
           it.sac_code = targetService.sac_code || it.sac_code;
           it.hsn_code = targetService.sac_code || it.hsn_code;
-          it.unit = targetService.unit_name || it.unit;
           it.gst_percent = targetService.gst_percent || it.gst_percent;
           it.expense_head = targetService.expense_head || it.expense_head;
           it.promotion_status = promoStatus;
@@ -953,7 +947,6 @@ export function promoteProvisionalService({
           ln.material_type = `Service (${targetService.service_type})`;
           ln.sac_code = targetService.sac_code || ln.sac_code;
           ln.hsn_code = targetService.sac_code || ln.hsn_code;
-          ln.unit = targetService.unit_name || ln.unit;
           ln.gst_percent = targetService.gst_percent || ln.gst_percent;
           ln.promotion_status = promoStatus;
         }
@@ -969,7 +962,6 @@ export function promoteProvisionalService({
           it.material_type = `Service (${targetService.service_type})`;
           it.sac_code = targetService.sac_code || it.sac_code;
           it.hsn_code = targetService.sac_code || it.hsn_code;
-          it.unit = targetService.unit_name || it.unit;
           it.expense_head = targetService.expense_head || it.expense_head;
           it.promotion_status = promoStatus;
           it.promoted_service_id = targetService.id;

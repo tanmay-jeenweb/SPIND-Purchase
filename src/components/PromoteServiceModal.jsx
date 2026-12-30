@@ -12,16 +12,11 @@ export default function PromoteServiceModal({ provisionalService, onClose, onSuc
   const { db, currentRole } = useErp();
   const [mode, setMode] = useState('new'); // 'new' | 'map_existing'
 
-  const unitMatch = (db.units || []).find(
-    (u) => u.unit_name.toLowerCase() === (provisionalService?.unit || '').toLowerCase()
-  );
-
   const [form, setForm] = useState({
     service_code: suggestNextServiceCode(),
     service_name: provisionalService?.service_name || provisionalService?.material_name || '',
     service_type: provisionalService?.service_type || SERVICE_TYPES[0],
     sac_code: provisionalService?.sac_code || provisionalService?.hsn_code || '998714',
-    unit_id: unitMatch ? String(unitMatch.id) : String((db.units || []).find((u) => u.unit_name === 'Job')?.id || db.units?.[0]?.id || ''),
     gst_percent: String(provisionalService?.gst_percent || '18'),
     default_rate: String(provisionalService?.estimated_rate || provisionalService?.rate || 0),
     expense_head: provisionalService?.expense_head || EXPENSE_HEADS[0],
@@ -154,16 +149,6 @@ export default function PromoteServiceModal({ provisionalService, onClose, onSuc
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Billing Unit *</label>
-                <select
-                  value={form.unit_id}
-                  onChange={(e) => setForm({ ...form, unit_id: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2"
-                >
-                  {(db.units || []).map((u) => <option key={u.id} value={u.id}>{u.unit_name}</option>)}
-                </select>
-              </div>
-              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">GST %</label>
                 <select
                   value={form.gst_percent}
@@ -174,7 +159,7 @@ export default function PromoteServiceModal({ provisionalService, onClose, onSuc
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Default Rate (₹)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Estimated Service Fee (₹)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -193,7 +178,7 @@ export default function PromoteServiceModal({ provisionalService, onClose, onSuc
                   {VISIT_FREQUENCIES.map((vf) => <option key={vf} value={vf}>{vf}</option>)}
                 </select>
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Expense Head</label>
                 <select
                   value={form.expense_head}

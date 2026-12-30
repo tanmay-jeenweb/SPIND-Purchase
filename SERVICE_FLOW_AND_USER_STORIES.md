@@ -164,11 +164,11 @@ Mapped to `ROLES` in `src/data/seedData.js`:
 
 #### US-01: Maintain Service Master Catalog
 > **As a** Master Data Admin,
-> **I want** to create and maintain services in a Service Master (with Service Code `SRV-XXX`, SAC Code, Default Service Type, Unit, GST %, and Expense Head),
+> **I want** to create and maintain services in a Service Master (with Service Code `SRV-XXX`, SAC Code, Default Service Type, GST %, and Expense Head),
 > **So that** departments can request standard repair and maintenance services consistently without affecting physical inventory.
 
 **Acceptance Criteria:**
-1. Service Master captures `service_code`, `service_name`, `service_type` (`One-Time`, `AMC`, `Rate Contract`, `Installation / Calibration`), `sac_code`, `unit_name` (`Job`, `Visit`, `Year`, `Month`, `Hour`), `gst_percent`, `default_rate`, `expense_head`, and `active`.
+1. Service Master captures `service_code`, `service_name`, `service_type` (`One-Time`, `AMC`, `Rate Contract`, `Installation / Calibration`), `sac_code`, `gst_percent`, `default_rate`, `visit_frequency`, `expense_head`, and `active` (no physical unit or quantity fields).
 2. Services are non-inventory and never appear in `Stock Status` or `Stock Book`.
 3. Deleting a service linked to any PR or Service PO is blocked.
 

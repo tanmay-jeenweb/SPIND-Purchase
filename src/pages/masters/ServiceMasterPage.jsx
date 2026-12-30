@@ -36,13 +36,11 @@ export default function ServiceMasterPage() {
 
   const openNewService = () => {
     setEditSrvId(null);
-    const jobUnit = (db.units || []).find((u) => u.unit_name === 'Job') || db.units?.[0];
     setSrvForm({
       service_code: suggestNextServiceCode(),
       service_name: '',
       service_type: 'One-Time',
       sac_code: '998714',
-      unit_id: jobUnit ? String(jobUnit.id) : '',
       gst_percent: '18',
       default_rate: '0',
       expense_head: EXPENSE_HEADS[0],
@@ -62,7 +60,6 @@ export default function ServiceMasterPage() {
       service_name: s.service_name,
       service_type: s.service_type,
       sac_code: s.sac_code || '',
-      unit_id: String(s.unit_id || ''),
       gst_percent: String(s.gst_percent || '18'),
       default_rate: String(s.default_rate || 0),
       expense_head: s.expense_head || EXPENSE_HEADS[0],
@@ -163,18 +160,18 @@ export default function ServiceMasterPage() {
     },
     {
       key: 'sac_code',
-      label: 'SAC / GST / Unit',
-      minWidth: '140px',
+      label: 'SAC / GST',
+      minWidth: '130px',
       render: (r) => (
         <div className="text-xs">
           <div className="font-mono font-semibold text-slate-700">SAC: {r.sac_code || '—'}</div>
-          <div className="text-slate-500">GST {r.gst_percent}% • Per {r.unit_name}</div>
+          <div className="text-slate-500">GST {r.gst_percent}%</div>
         </div>
       ),
     },
     {
       key: 'default_rate',
-      label: 'Default Rate',
+      label: 'Est. Service Fee',
       minWidth: '120px',
       align: 'right',
       render: (r) => <span className="font-bold tabular-nums">{formatCurrency(r.default_rate)}</span>,
@@ -381,19 +378,13 @@ export default function ServiceMasterPage() {
                 <input value={srvForm.sac_code} onChange={(e) => setSrvForm({ ...srvForm, sac_code: e.target.value })} placeholder="998714" className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Unit *</label>
-                <select value={srvForm.unit_id} onChange={(e) => setSrvForm({ ...srvForm, unit_id: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2">
-                  {(db.units || []).map((u) => <option key={u.id} value={u.id}>{u.unit_name}</option>)}
-                </select>
-              </div>
-              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">GST %</label>
                 <select value={srvForm.gst_percent} onChange={(e) => setSrvForm({ ...srvForm, gst_percent: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2">
                   {['0', '5', '12', '18', '28'].map((g) => <option key={g} value={g}>{g}%</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Estimated / Default Rate (₹)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Estimated Service Fee (₹)</label>
                 <input type="number" step="0.01" value={srvForm.default_rate} onChange={(e) => setSrvForm({ ...srvForm, default_rate: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               </div>
               <div>
@@ -402,7 +393,7 @@ export default function ServiceMasterPage() {
                   {VISIT_FREQUENCIES.map((vf) => <option key={vf} value={vf}>{vf}</option>)}
                 </select>
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Expense Head</label>
                 <select value={srvForm.expense_head} onChange={(e) => setSrvForm({ ...srvForm, expense_head: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2">
                   {EXPENSE_HEADS.map((eh) => <option key={eh} value={eh}>{eh}</option>)}
