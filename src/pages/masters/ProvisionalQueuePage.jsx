@@ -4,15 +4,18 @@ import Layout from '../../components/Layout';
 import DataTable from '../../components/DataTable';
 import StatusBadge from '../../components/StatusBadge';
 import PromoteMaterialModal from '../../components/PromoteMaterialModal';
+import PromoteServiceModal from '../../components/PromoteServiceModal';
 import PromoteVendorModal from '../../components/PromoteVendorModal';
 import { useErp } from '../../context/ErpContext';
-import { getProvisionalQueue, getPendingUnlistedVendorsQueue } from '../../services/repositories/masterRepo';
+import { getProvisionalQueue, getProvisionalServicesQueue, getPendingUnlistedVendorsQueue } from '../../services/repositories/masterRepo';
 
 export default function ProvisionalQueuePage() {
   const { db } = useErp();
   const [selected, setSelected] = useState(null);
+  const [selectedService, setSelectedService] = useState(null);
   const [selectedVendor, setSelectedVendor] = useState(null);
   const queue = getProvisionalQueue();
+  const serviceQueue = getProvisionalServicesQueue();
   const vendorQueue = getPendingUnlistedVendorsQueue();
 
   const vendorColumns = [
@@ -192,7 +195,78 @@ export default function ProvisionalQueuePage() {
 
         <div>
           <h2 className="text-sm font-bold text-[#043464] uppercase tracking-wider mb-3">
-            2. Unlisted RFQ Vendors (&quot;Others&quot;) Pending Vendor Master ({vendorQueue.filter((v) => v.vendor_promotion_status === 'pending_master').length} pending)
+            2. Unlisted Services (PSRV) Pending Service Master ({serviceQueue.filter((s) => s.promotion_status === 'pending_promotion').length} pending)
+          </h2>
+          <DataTable
+            columns={[
+              {
+                key: 'provisional_code',
+                label: 'Temp Code',
+                minWidth: '120px',
+                render: (r) => (
+                  <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-teal-100 text-teal-900 border border-teal-200">
+                    {r.provisional_code}
+                  </span>
+                ),
+              },
+              {
+                key: 'service_name',
+                label: 'Service Name & Type',
+                minWidth: '230px',
+                render: (r) => (
+                  <div>
+                    <div className="font-semibold text-slate-800">{r.service_name}</div>
+                    <div className="text-xs text-slate-500">
+                      Type: <strong>{r.service_type}</strong> {r.asset_name ? `• Asset: ${r.asset_name}` : ''}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'pr_numbers',
+                label: 'Linked PR / PO',
+                minWidth: '170px',
+                render: (r) => (
+                  <div className="text-xs space-y-0.5">
+                    <div>PR: <strong className="font-mono text-[#043464]">{r.pr_numbers.join(', ') || '—'}</strong></div>
+                    <div>PO: <strong className="font-mono text-indigo-700">{r.po_numbers.join(', ') || 'Not yet ordered'}</strong></div>
+                  </div>
+                ),
+              },
+              {
+                key: 'promotion_status',
+                label: 'Promotion Status',
+                minWidth: '160px',
+                render: (r) => <StatusBadge status={r.promotion_status} />,
+              },
+              {
+                key: 'actions',
+                label: 'Action',
+                minWidth: '150px',
+                render: (r) =>
+                  r.promotion_status === 'pending_promotion' ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedService(r)}
+                      className="px-3 py-1.5 rounded-lg bg-[#043464] hover:bg-[#03274b] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> Promote / Map
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="w-4 h-4" /> Ready for Service PO
+                    </span>
+                  ),
+              },
+            ]}
+            data={serviceQueue}
+            searchPlaceholder="Search PSRV code, service name, or PR..."
+          />
+        </div>
+
+        <div>
+          <h2 className="text-sm font-bold text-[#043464] uppercase tracking-wider mb-3">
+            3. Unlisted RFQ Vendors (&quot;Others&quot;) Pending Vendor Master ({vendorQueue.filter((v) => v.vendor_promotion_status === 'pending_master').length} pending)
           </h2>
           <DataTable
             columns={vendorColumns}
@@ -206,6 +280,13 @@ export default function ProvisionalQueuePage() {
         <PromoteMaterialModal
           provisionalItem={selected}
           onClose={() => setSelected(null)}
+        />
+      )}
+
+      {selectedService && (
+        <PromoteServiceModal
+          provisionalService={selectedService}
+          onClose={() => setSelectedService(null)}
         />
       )}
 

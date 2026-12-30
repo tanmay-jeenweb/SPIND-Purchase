@@ -46,7 +46,12 @@ export function getReceivablePOs() {
   const db = loadDb();
   return (db.purchase_orders || [])
     .map((po) => enrichPoWithReceipts(db, po))
-    .filter((po) => !po.has_newer_approved_revision && (po.effective_status === 'approved' || po.effective_status === 'partially_received'))
+    .filter(
+      (po) =>
+        po.po_category !== 'service' &&
+        !po.has_newer_approved_revision &&
+        (po.effective_status === 'approved' || po.effective_status === 'partially_received')
+    )
     .sort((a, b) => b.id - a.id);
 }
 
@@ -60,6 +65,9 @@ export function createGrn(headerData, itemsData) {
     if (headerData.po_id) {
       const rawPo = db.purchase_orders.find((p) => p.id === Number(headerData.po_id));
       if (!rawPo) throw new Error('Linked Purchase Order not found.');
+      if (rawPo.po_category === 'service') {
+        throw new Error('Service Purchase Orders do not go through GRN. Only material purchases go to GRN; bill Service POs directly under Vendor Bills.');
+      }
       po = enrichPoWithReceipts(db, rawPo);
       if (po.has_newer_approved_revision) {
         throw new Error('A newer approved revision of this PO exists. Receive against the latest revision.');
@@ -75,6 +83,10 @@ export function createGrn(headerData, itemsData) {
     const receivingLines = itemsData.filter((it) => Number(it.received_quantity) > 0);
     if (receivingLines.length === 0) {
       throw new Error('Enter Received Qty > 0 for at least one line.');
+    }
+
+    if (receivingLines.some((l) => l.item_mode === 'service_catalog' || l.item_mode === 'provisional_service')) {
+      throw new Error('Service lines do not go through GRN. Only material purchases go to GRN.');
     }
 
     // PRE-GRN MASTER PROMOTION HARD GATE

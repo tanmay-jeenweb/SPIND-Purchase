@@ -54,10 +54,21 @@ export function createRfqFromPr({ prId, vendorIds = [], unlistedVendors = [], du
         provisional_code: it.provisional_code || '',
         promotion_status: it.promotion_status || 'catalog',
         material_id: it.material_id,
+        service_id: it.service_id || null,
+        service_type: it.service_type || '',
+        sac_code: it.sac_code || it.hsn_code || '',
+        asset_id: it.asset_id || null,
+        asset_name: it.asset_name || '',
+        contract_start_date: it.contract_start_date || '',
+        contract_end_date: it.contract_end_date || '',
+        visit_frequency: it.visit_frequency || '',
+        scheduled_visits: it.scheduled_visits || 0,
+        spares_included: Boolean(it.spares_included),
+        expense_head: it.expense_head || '',
         material_name: it.material_name,
         material_type: it.material_type,
         grade: it.grade || '',
-        hsn_code: it.hsn_code || '',
+        hsn_code: it.hsn_code || it.sac_code || '',
         unit: it.unit,
         gst_percent: it.gst_percent || '18',
         qty: Number(it.requested_qty) - Number(it.ordered_qty || 0),
@@ -65,6 +76,10 @@ export function createRfqFromPr({ prId, vendorIds = [], unlistedVendors = [], du
       }));
 
     if (openLines.length === 0) throw new Error('All lines of this PR are already ordered.');
+
+    const isServiceRfq =
+      pr.pr_category === 'service' ||
+      openLines.some((l) => l.item_mode === 'service_catalog' || l.item_mode === 'provisional_service');
 
     const buildLineQuotes = () => buildInitialLineQuotes(openLines);
 
@@ -83,6 +98,10 @@ export function createRfqFromPr({ prId, vendorIds = [], unlistedVendors = [], du
         delivery_days: v.lead_time_days || 5,
         payment_terms: v.payment_terms || 'Net 30 Days',
         freight: 0,
+        spares_included: openLines.some((l) => l.spares_included),
+        response_sla_hours: 24,
+        warranty_days: 90,
+        billing_schedule: openLines.some((l) => l.service_type === 'AMC') ? 'Quarterly' : 'On Completion',
         remarks: '',
         is_awarded: false,
         line_quotes: buildLineQuotes(),
@@ -102,6 +121,10 @@ export function createRfqFromPr({ prId, vendorIds = [], unlistedVendors = [], du
       delivery_days: 5,
       payment_terms: 'Net 30 Days',
       freight: 0,
+      spares_included: openLines.some((l) => l.spares_included),
+      response_sla_hours: 24,
+      warranty_days: 90,
+      billing_schedule: openLines.some((l) => l.service_type === 'AMC') ? 'Quarterly' : 'On Completion',
       remarks: 'Added via RFQ "Others" (Awaiting Vendor Master)',
       is_awarded: false,
       line_quotes: buildLineQuotes(),
@@ -116,6 +139,7 @@ export function createRfqFromPr({ prId, vendorIds = [], unlistedVendors = [], du
     const created = {
       id: nextId(db.rfqs),
       rfq_number: rfqNumber,
+      rfq_category: isServiceRfq ? 'service' : 'goods',
       rfq_date: new Date().toISOString().split('T')[0],
       due_date: dueDate || '',
       pr_id: pr.id,
@@ -137,10 +161,11 @@ export function updateRfqQuotes(rfqId, quotes) {
     const rfq = db.rfqs.find((r) => r.id === Number(rfqId));
     if (!rfq) throw new Error('RFQ not found.');
 
+    const isServiceRfq = rfq.rfq_category === 'service';
     const normalizedQuotes = (quotes || []).map((q) => ({
       ...q,
       line_quotes: (q.line_quotes || []).map((lq) => {
-        if (!lq.is_alternate) {
+        if (isServiceRfq || !lq.is_alternate) {
           return { ...lq, is_alternate: false };
         }
         const sourceMode = lq.alt_source_mode === 'catalog' ? 'catalog' : 'unlisted';
@@ -241,17 +266,19 @@ export function awardRfqVendor(rfqId, quoteIdOrVendorId) {
       throw new Error(`Cannot award: "${target.vendor_name}" was disqualified during Vendor KYC.`);
     }
 
-    // PRE-AWARD MATERIAL MASTER GATE (for vendor-offered alternate materials)
-    const missingMasterAlts = (target.line_quotes || []).filter(
-      (lq) => lq.is_alternate && !lq.alt_material_id
-    );
-    if (missingMasterAlts.length > 0) {
-      const names = missingMasterAlts
-        .map((lq) => lq.alt_material_name || lq.alt_provisional_code || 'Alternate Material')
-        .join(', ');
-      throw new Error(
-        `Material Master Required Before Award: Alternate material "${names}" offered by "${target.vendor_name}" must be added to Material Master or mapped to an existing SKU before awarding.`
+    // PRE-AWARD MATERIAL MASTER GATE (for vendor-offered alternate materials — Goods RFQs only)
+    if (rfq.rfq_category !== 'service') {
+      const missingMasterAlts = (target.line_quotes || []).filter(
+        (lq) => lq.is_alternate && !lq.alt_material_id
       );
+      if (missingMasterAlts.length > 0) {
+        const names = missingMasterAlts
+          .map((lq) => lq.alt_material_name || lq.alt_provisional_code || 'Alternate Material')
+          .join(', ');
+        throw new Error(
+          `Material Master Required Before Award: Alternate material "${names}" offered by "${target.vendor_name}" must be added to Material Master or mapped to an existing SKU before awarding.`
+        );
+      }
     }
 
     rfq.quotes = rfq.quotes.map((q) => ({

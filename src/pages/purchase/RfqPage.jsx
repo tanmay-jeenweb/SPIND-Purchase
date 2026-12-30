@@ -18,7 +18,9 @@ import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import StatusBadge from '../../components/StatusBadge';
 import PromoteMaterialModal from '../../components/PromoteMaterialModal';
+import PromoteServiceModal from '../../components/PromoteServiceModal';
 import PromoteVendorModal from '../../components/PromoteVendorModal';
+import { BILLING_SCHEDULES } from '../../data/seedData';
 import { useErp } from '../../context/ErpContext';
 import { getConvertiblePRs } from '../../services/repositories/prRepo';
 import { findSimilarVendors } from '../../services/repositories/masterRepo';
@@ -59,6 +61,7 @@ export default function RfqPage() {
   const [dueDate, setDueDate] = useState('');
   const [remarks, setRemarks] = useState('');
   const [promoteLine, setPromoteLine] = useState(null);
+  const [promoteServiceLine, setPromoteServiceLine] = useState(null);
   const [promoteVendorTarget, setPromoteVendorTarget] = useState(null);
   const [lateBidderOpen, setLateBidderOpen] = useState(false);
   const [lateBidderDraft, setLateBidderDraft] = useState({
@@ -241,7 +244,11 @@ export default function RfqPage() {
                         </span>
                       )}
                     </span>
-                    <span className="font-semibold shrink-0">{it.remaining_qty} {it.unit}</span>
+                    <span className="font-semibold shrink-0">
+                      {selectedPrObj.pr_category === 'service'
+                        ? (it.service_type || 'Service')
+                        : `${it.remaining_qty} ${it.unit}`}
+                    </span>
                   </div>
                 ))}
                 {selectedPrObj.remarks && (
@@ -453,6 +460,11 @@ export default function RfqPage() {
                       <div className="space-y-1 flex-1 min-w-[240px]">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold text-[#043464]">{pr.pr_number}</span>
+                          {pr.pr_category === 'service' && (
+                            <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold">
+                              SERVICE
+                            </span>
+                          )}
                           <StatusBadge status={pr.status} />
                           <span className="text-xs font-semibold text-slate-700">{pr.department}</span>
                           {linkedRfqs.map((lr) => (
@@ -467,7 +479,13 @@ export default function RfqPage() {
                           ))}
                         </div>
                         <div className="text-xs text-slate-600">
-                          {pr.open_items.map((it) => `${it.material_name} (${it.remaining_qty} ${it.unit || 'qty'})`).join(' • ')}
+                          {pr.open_items
+                            .map((it) =>
+                              pr.pr_category === 'service'
+                                ? `${it.material_name} (${it.service_type || 'Service'})`
+                                : `${it.material_name} (${it.remaining_qty} ${it.unit || 'qty'})`
+                            )
+                            .join(' • ')}
                         </div>
                         {pr.remarks && (
                           <div className="text-[11px] text-slate-500">Reason: {pr.remarks}</div>
@@ -499,8 +517,17 @@ export default function RfqPage() {
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="px-5 py-4 bg-[#043464] text-white flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs text-indigo-200">Quote Comparison Matrix • Source {activeRfq.pr_number}</div>
-                  <h3 className="font-bold text-base">{activeRfq.rfq_number}</h3>
+                  <div className="text-xs text-indigo-200">
+                    Quote Comparison Matrix • Source {activeRfq.pr_number} {activeRfq.rfq_category === 'service' ? '• SERVICE RFQ' : ''}
+                  </div>
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    {activeRfq.rfq_number}
+                    {activeRfq.rfq_category === 'service' && (
+                      <span className="px-2 py-0.5 rounded bg-teal-400/20 border border-teal-300/40 text-teal-100 text-[11px] font-bold">
+                        Service Procurement
+                      </span>
+                    )}
+                  </h3>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={activeRfq.status} />
@@ -520,6 +547,7 @@ export default function RfqPage() {
                       if (lq?.is_alternate) {
                         return !lq.alt_material_id;
                       }
+                      if (l.item_mode === 'provisional_service' && !l.service_id) return true;
                       return l.item_mode === 'provisional_stock' && !l.material_id;
                     });
                     return (
@@ -527,10 +555,11 @@ export default function RfqPage() {
                         type="button"
                         disabled={hasUnpromoted}
                         onClick={() => navigate(`/purchase/orders/new?rfqId=${activeRfq.id}`)}
-                        title={hasUnpromoted ? 'Add unlisted material to Master before creating PO' : ''}
+                        title={hasUnpromoted ? 'Add unlisted item/service to Master before creating PO' : ''}
                         className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        <ShoppingCart className="w-3.5 h-3.5" /> Convert Awarded RFQ → PO
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                        {activeRfq.rfq_category === 'service' ? 'Convert Awarded RFQ → Service PO' : 'Convert Awarded RFQ → PO'}
                       </button>
                     );
                   })()}
@@ -582,9 +611,10 @@ export default function RfqPage() {
                 </div>
               )}
 
-              {quotesDraft.some((q) =>
-                (q.line_quotes || []).some((lq) => lq.is_alternate && !lq.alt_material_id)
-              ) && (
+              {activeRfq.rfq_category !== 'service' &&
+                quotesDraft.some((q) =>
+                  (q.line_quotes || []).some((lq) => lq.is_alternate && !lq.alt_material_id)
+                ) && (
                 <div className="mx-5 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
                   <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
@@ -594,13 +624,14 @@ export default function RfqPage() {
               )}
 
               {(activeRfq.lines.some((l) => l.item_mode === 'provisional_stock' && !l.material_id) ||
+                activeRfq.lines.some((l) => l.item_mode === 'provisional_service' && !l.service_id) ||
                 activeRfq.quotes.some(
                   (q) => q.is_awarded && (q.line_quotes || []).some((lq) => lq.is_alternate && !lq.alt_material_id)
                 )) && (
                 <div className="mx-5 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <strong>Unlisted Material Gate (Pre-PO):</strong> This quotation contains unlisted material(s) (or an unlisted alternate material on the awarded quote) not yet in SPIND Material Master. Click <strong>Add to Material Master</strong> / <strong>Add to Master</strong> below before generating the Purchase Order.
+                    <strong>Unlisted Master Gate (Pre-PO):</strong> This quotation contains unlisted material/service item(s) not yet in SPIND Masters. Click <strong>Add to Master</strong> below before generating the Purchase / Service Order.
                   </div>
                 </div>
               )}
@@ -609,8 +640,8 @@ export default function RfqPage() {
                 <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
                   <thead className="bg-slate-100 text-slate-700">
                     <tr>
-                      <th className="p-3 min-w-[200px]">PR Item</th>
-                      <th className="p-3 text-right">Qty</th>
+                      <th className="p-3 min-w-[200px]">{activeRfq.rfq_category === 'service' ? 'Service & Asset' : 'PR Item'}</th>
+                      <th className="p-3 text-right">{activeRfq.rfq_category === 'service' ? 'Service Type' : 'Qty'}</th>
                       {quotesDraft.map((q) => {
                         const liveQ = activeRfq.quotes.find((aq) => aq.id === q.id) || q;
                         const isPendingMaster = !liveQ.vendor_id && liveQ.vendor_promotion_status === 'pending_master';
@@ -634,7 +665,8 @@ export default function RfqPage() {
                               {isPendingMaster && (
                                 <span className="text-[10px] text-amber-700 font-medium">Pending Master</span>
                               )}
-                              {hasAlternate && (
+                              {activeRfq.rfq_category !== 'service' &&
+                                hasAlternate && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
                                   Alt Material
                                 </span>
@@ -651,6 +683,12 @@ export default function RfqPage() {
                         <td className="p-3">
                           <div className="font-semibold text-slate-800">{ln.material_name}</div>
                           <div className="text-slate-500">{ln.material_type || 'Pending Master Config'} {ln.grade ? `• ${ln.grade}` : ''}</div>
+                          {ln.asset_name && <div className="text-teal-700 font-medium">Asset: {ln.asset_name}</div>}
+                          {ln.contract_start_date && ln.contract_end_date && (
+                            <div className="text-[11px] text-slate-500">
+                              AMC: {ln.contract_start_date} → {ln.contract_end_date} ({ln.visit_frequency})
+                            </div>
+                          )}
                           {ln.item_mode === 'provisional_stock' && !ln.material_id && (
                             <button
                               type="button"
@@ -660,8 +698,21 @@ export default function RfqPage() {
                               <Sparkles className="w-3 h-3" /> Add to Material Master
                             </button>
                           )}
+                          {ln.item_mode === 'provisional_service' && !ln.service_id && (
+                            <button
+                              type="button"
+                              onClick={() => setPromoteServiceLine(ln)}
+                              className="mt-1.5 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3" /> Add to Service Master
+                            </button>
+                          )}
                         </td>
-                        <td className="p-3 text-right font-semibold">{ln.qty} {ln.unit || 'TBD'}</td>
+                        <td className="p-3 text-right font-semibold">
+                          {activeRfq.rfq_category === 'service'
+                            ? `${ln.service_type || 'One-Time'}${ln.visit_frequency && ln.service_type === 'AMC' ? ` • ${ln.visit_frequency}` : ''}`
+                            : `${ln.qty} ${ln.unit || 'TBD'}`}
+                        </td>
                         {quotesDraft.map((q, vi) => {
                           const lq = q.line_quotes[li] || {};
                           const liveLq = (activeRfq.quotes.find((aq) => aq.id === q.id)?.line_quotes || [])[li] || lq;
@@ -675,7 +726,7 @@ export default function RfqPage() {
                           return (
                             <td key={q.id} className="p-3 border-l border-slate-200 space-y-2 align-top">
                               <div className="flex items-center gap-1">
-                                <span className="text-slate-500 w-10">Rate ₹</span>
+                                <span className="text-slate-500 w-10">{activeRfq.rfq_category === 'service' ? 'Fee ₹' : 'Rate ₹'}</span>
                                 <input
                                   type="number"
                                   step="0.01"
@@ -705,21 +756,23 @@ export default function RfqPage() {
                                 </label>
                               </div>
 
-                              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer pt-1 border-t border-slate-100">
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(lq.is_alternate)}
-                                  onChange={(e) =>
-                                    patchQuoteLine(vi, li, {
-                                      is_alternate: e.target.checked,
-                                      alt_source_mode: lq.alt_source_mode || 'unlisted',
-                                    })
-                                  }
-                                />
-                                <span>Offering other / alternate material</span>
-                              </label>
+                              {activeRfq.rfq_category !== 'service' && (
+                                <>
+                                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer pt-1 border-t border-slate-100">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(lq.is_alternate)}
+                                      onChange={(e) =>
+                                        patchQuoteLine(vi, li, {
+                                          is_alternate: e.target.checked,
+                                          alt_source_mode: lq.alt_source_mode || 'unlisted',
+                                        })
+                                      }
+                                    />
+                                    <span>Offering other / alternate material</span>
+                                  </label>
 
-                              {lq.is_alternate && (
+                                  {lq.is_alternate && (
                                 <div className="p-2 rounded-lg bg-amber-50/90 border border-amber-200 space-y-1.5 text-[11px]">
                                   <div className="flex gap-1">
                                     <button
@@ -903,11 +956,75 @@ export default function RfqPage() {
                                   )}
                                 </div>
                               )}
+                                </>
+                              )}
                             </td>
                           );
                         })}
                       </tr>
                     ))}
+                    {activeRfq.rfq_category === 'service' && (
+                      <tr className="bg-teal-50/40">
+                        <td colSpan={2} className="p-3 font-semibold text-teal-900 align-top">
+                          Service Terms (SLA, Spares &amp; Billing)
+                        </td>
+                        {quotesDraft.map((q, vi) => (
+                          <td key={q.id} className="p-3 border-l border-slate-200 space-y-1.5 text-[11px]">
+                            <label className="flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(q.spares_included)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setQuotesDraft((prev) =>
+                                    prev.map((item, idx) => (idx === vi ? { ...item, spares_included: checked } : item))
+                                  );
+                                }}
+                              />
+                              Spares Included
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-slate-500">SLA (Hrs):</span>
+                              <input
+                                type="number"
+                                value={q.response_sla_hours ?? 24}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  setQuotesDraft((prev) =>
+                                    prev.map((item, idx) => (idx === vi ? { ...item, response_sla_hours: val } : item))
+                                  );
+                                }}
+                                className="w-14 border border-slate-300 bg-white rounded px-1.5 py-0.5 text-right"
+                              />
+                              <span className="text-slate-500">Warranty (d):</span>
+                              <input
+                                type="number"
+                                value={q.warranty_days ?? 90}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  setQuotesDraft((prev) =>
+                                    prev.map((item, idx) => (idx === vi ? { ...item, warranty_days: val } : item))
+                                  );
+                                }}
+                                className="w-14 border border-slate-300 bg-white rounded px-1.5 py-0.5 text-right"
+                              />
+                            </div>
+                            <select
+                              value={q.billing_schedule || 'On Completion'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setQuotesDraft((prev) =>
+                                  prev.map((item, idx) => (idx === vi ? { ...item, billing_schedule: val } : item))
+                                );
+                              }}
+                              className="w-full border border-slate-300 bg-white rounded px-2 py-1"
+                            >
+                              {BILLING_SCHEDULES.map((bs) => <option key={bs} value={bs}>{bs}</option>)}
+                            </select>
+                          </td>
+                        ))}
+                      </tr>
+                    )}
                     <tr className="bg-slate-50 font-bold">
                       <td colSpan={2} className="p-3 text-right text-slate-700">Total Landed Cost (incl. GST)</td>
                       {quotesDraft.map((q) => {
@@ -1033,6 +1150,13 @@ export default function RfqPage() {
               }))
             );
           }}
+        />
+      )}
+
+      {promoteServiceLine && (
+        <PromoteServiceModal
+          provisionalService={promoteServiceLine}
+          onClose={() => setPromoteServiceLine(null)}
         />
       )}
 

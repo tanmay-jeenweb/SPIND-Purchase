@@ -74,6 +74,9 @@ export default function PrApprovalPage() {
                 <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="font-mono font-bold text-sm text-[#043464]">{pr.pr_number}</span>
+                    {pr.pr_category === 'service' && (
+                      <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-xs font-bold">SERVICE</span>
+                    )}
                     <StatusBadge status={pr.status} />
                     <span className="text-xs font-semibold text-slate-700">{pr.department}</span>
                     <span className="text-xs text-slate-500">• {pr.requested_by} • Raised {formatDate(pr.pr_date)}</span>
@@ -112,9 +115,9 @@ export default function PrApprovalPage() {
                     <thead className="text-slate-500 uppercase border-b border-slate-100">
                       <tr>
                         <th className="py-2 pr-3">Mode</th>
-                        <th className="py-2 pr-3">Material / Grade &amp; Specs</th>
+                        <th className="py-2 pr-3">{pr.pr_category === 'service' ? 'Service / Asset & Scope' : 'Material / Grade & Specs'}</th>
                         <th className="py-2 pr-3">Type / Cost Head</th>
-                        <th className="py-2 text-right">Requested Qty</th>
+                        <th className="py-2 text-right">{pr.pr_category === 'service' ? 'Service Schedule' : 'Requested Qty'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -126,12 +129,20 @@ export default function PrApprovalPage() {
                           </td>
                           <td className="py-2 pr-3">
                             <div className="font-semibold text-slate-800">{it.material_name} {it.grade ? `(${it.grade})` : ''}</div>
+                            {it.asset_name && <div className="text-teal-700 font-medium">Asset: {it.asset_name}</div>}
+                            {it.contract_start_date && it.contract_end_date && (
+                              <div className="text-slate-500">Contract: {it.contract_start_date} → {it.contract_end_date} ({it.visit_frequency})</div>
+                            )}
                             {it.specs && <div className="text-slate-500">{it.specs}</div>}
                           </td>
                           <td className="py-2 pr-3 text-slate-600">
                             {it.material_type || <span className="italic text-amber-700">Pending Master Config</span>} {it.expense_head ? `• ${it.expense_head}` : ''}
                           </td>
-                          <td className="py-2 text-right font-semibold">{it.requested_qty} {it.unit}</td>
+                          <td className="py-2 text-right font-semibold">
+                            {pr.pr_category === 'service'
+                              ? `${it.service_type || 'One-Time'}${it.visit_frequency && it.service_type === 'AMC' ? ` (${it.visit_frequency})` : ''}`
+                              : `${it.requested_qty} ${it.unit}`}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

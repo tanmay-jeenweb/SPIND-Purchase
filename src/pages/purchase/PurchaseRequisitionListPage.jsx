@@ -28,13 +28,20 @@ export default function PurchaseRequisitionListPage() {
       label: 'PR Number',
       minWidth: '140px',
       render: (r) => (
-        <button
-          type="button"
-          onClick={() => setViewPr(r)}
-          className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-[#043464]/10 text-[#043464] hover:bg-[#043464]/20 cursor-pointer"
-        >
-          {r.pr_number}
-        </button>
+        <div className="flex flex-col items-start gap-1">
+          <button
+            type="button"
+            onClick={() => setViewPr(r)}
+            className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-[#043464]/10 text-[#043464] hover:bg-[#043464]/20 cursor-pointer"
+          >
+            {r.pr_number}
+          </button>
+          {r.pr_category === 'service' && (
+            <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold">
+              SERVICE PR
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -70,8 +77,11 @@ export default function PurchaseRequisitionListPage() {
       label: 'Products & Reason',
       minWidth: '230px',
       render: (r) => {
-        const provCount = r.items.filter((i) => i.item_mode === 'provisional_stock').length;
+        const provCount = r.items.filter(
+          (i) => i.item_mode === 'provisional_stock' || i.item_mode === 'provisional_service'
+        ).length;
         const expCount = r.items.filter((i) => i.item_mode === 'non_stock_expense').length;
+        const srvTypes = [...new Set(r.items.map((i) => i.service_type).filter(Boolean))];
         return (
           <div className="text-xs space-y-1">
             <div className="font-semibold text-slate-700">
@@ -79,6 +89,11 @@ export default function PurchaseRequisitionListPage() {
             </div>
             {r.remarks && <div className="text-slate-500 truncate max-w-xs">{r.remarks}</div>}
             <div className="flex flex-wrap gap-1">
+              {srvTypes.map((st) => (
+                <span key={st} className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold text-[10px]">
+                  {st}
+                </span>
+              ))}
               {provCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">
                   {provCount} Unlisted (Add to Master)
@@ -231,10 +246,10 @@ export default function PurchaseRequisitionListPage() {
                   <thead className="bg-slate-100 text-slate-700 uppercase">
                     <tr>
                       <th className="px-3 py-2.5">Mode / Code</th>
-                      <th className="px-3 py-2.5">Material / Grade</th>
+                      <th className="px-3 py-2.5">{viewPr.pr_category === 'service' ? 'Service / Asset' : 'Material / Grade'}</th>
                       <th className="px-3 py-2.5">Type / Expense Head</th>
-                      <th className="px-3 py-2.5 text-right">Req Qty</th>
-                      <th className="px-3 py-2.5 text-right">Ordered</th>
+                      <th className="px-3 py-2.5 text-right">{viewPr.pr_category === 'service' ? 'Service Type' : 'Req Qty'}</th>
+                      <th className="px-3 py-2.5 text-right">{viewPr.pr_category === 'service' ? 'PO Status' : 'Ordered'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -256,7 +271,16 @@ export default function PurchaseRequisitionListPage() {
                             <div>{it.material_type || <span className="italic text-amber-700">Pending Master Config</span>}</div>
                             {it.expense_head && <div className="text-purple-700 font-medium">{it.expense_head}</div>}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-semibold">{it.requested_qty} {it.unit}</td>
+                          <td className="px-3 py-2.5 text-right font-semibold">
+                            {viewPr.pr_category === 'service'
+                              ? (it.service_type || 'Service')
+                              : `${it.requested_qty} ${it.unit}`}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-slate-600">
+                            {viewPr.pr_category === 'service'
+                              ? (Number(it.ordered_qty || 0) > 0 ? 'Ordered' : 'Open')
+                              : `${it.ordered_qty || 0} ${it.unit}`}
+                          </td>
                           <td className="px-3 py-2.5 text-right font-semibold text-[#043464]">{it.ordered_qty || 0} {it.unit}</td>
                         </tr>
                       );

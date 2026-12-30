@@ -16,6 +16,25 @@ export function loadDb() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
       return seed;
     }
+    // Safe migration for Service Flow collections & units on existing localStorage
+    if (!Array.isArray(parsed.services) || !Array.isArray(parsed.assets)) {
+      const seed = createSeedData();
+      if (!Array.isArray(parsed.services)) parsed.services = seed.services;
+      if (!Array.isArray(parsed.assets)) parsed.assets = seed.assets;
+      parsed.doc_sequences = {
+        SRN: 0,
+        PSRV: 0,
+        UVND: 0,
+        ...(parsed.doc_sequences || {}),
+      };
+      const existingUnitNames = new Set((parsed.units || []).map((u) => u.unit_name));
+      seed.units.forEach((su) => {
+        if (!existingUnitNames.has(su.unit_name)) {
+          parsed.units = [...(parsed.units || []), { id: nextId(parsed.units || []), unit_name: su.unit_name }];
+        }
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+    }
     return parsed;
   } catch {
     const seed = createSeedData();
@@ -54,6 +73,8 @@ export function clearAllData() {
     ...seed,
     materials: [],
     raw_materials: [],
+    services: [],
+    assets: [],
     vendors: [],
     purchase_requisitions: [],
     rfqs: [],
@@ -65,7 +86,7 @@ export function clearAllData() {
     stock_book: [],
     vendor_invoices: [],
     batch_sequences: {},
-    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, QC: 0, MA: 0, BILL: 0, PROV: 0, UVND: 0 },
+    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, SRN: 0, QC: 0, MA: 0, BILL: 0, PROV: 0, PSRV: 0, UVND: 0 },
     activity_logs: [],
   };
   saveDb(empty);
@@ -95,7 +116,7 @@ export function nextDocNumber(db, key, prefix) {
   db.doc_sequences = db.doc_sequences || {};
   const seq = (db.doc_sequences[key] || 0) + 1;
   db.doc_sequences[key] = seq;
-  return key === 'PROV' || key === 'UVND'
+  return key === 'PROV' || key === 'UVND' || key === 'PSRV'
     ? `${key}-${String(seq).padStart(4, '0')}`
     : `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
 }

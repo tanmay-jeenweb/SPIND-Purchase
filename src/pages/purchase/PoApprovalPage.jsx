@@ -65,6 +65,9 @@ export default function PoApprovalPage() {
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-mono font-bold text-sm text-[#043464]">{po.po_number}</span>
+                  {po.po_category === 'service' && (
+                    <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-xs font-bold">SERVICE PO</span>
+                  )}
                   <StatusBadge status={po.effective_status} />
                   <span className="font-semibold text-sm text-slate-800">{po.name}</span>
                   <span className="text-xs text-slate-500">• {formatDate(po.po_date)}</span>
@@ -108,10 +111,10 @@ export default function PoApprovalPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 uppercase border-b border-slate-100">
                     <tr>
-                      <th className="py-2 pr-3">Material</th>
+                      <th className="py-2 pr-3">{po.po_category === 'service' ? 'Service & Asset' : 'Material'}</th>
                       <th className="py-2 pr-3">Mode</th>
-                      <th className="py-2 pr-3 text-right">Qty</th>
-                      <th className="py-2 pr-3 text-right">Rate</th>
+                      <th className="py-2 pr-3 text-right">{po.po_category === 'service' ? 'Service Type' : 'Qty'}</th>
+                      <th className="py-2 pr-3 text-right">{po.po_category === 'service' ? 'Fee' : 'Rate'}</th>
                       <th className="py-2 text-right">Total</th>
                     </tr>
                   </thead>
@@ -120,9 +123,16 @@ export default function PoApprovalPage() {
                       <tr key={it.id}>
                         <td className="py-2 pr-3 font-semibold text-slate-800">
                           {it.material_name} {it.grade ? `(${it.grade})` : ''}
+                          {it.asset_name && (
+                            <div className="text-[11px] font-normal text-teal-700">
+                              Asset: {it.asset_name} {it.service_type ? `• ${it.service_type}` : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2 pr-3"><StatusBadge status={it.promotion_status} /></td>
-                        <td className="py-2 pr-3 text-right">{it.quantity} {it.unit}</td>
+                        <td className="py-2 pr-3 text-right">
+                          {po.po_category === 'service' ? (it.service_type || 'Service') : `${it.quantity} ${it.unit}`}
+                        </td>
                         <td className="py-2 pr-3 text-right tabular-nums">{formatCurrency(it.rate)}</td>
                         <td className="py-2 text-right font-bold tabular-nums">{formatCurrency(it.total_amount)}</td>
                       </tr>

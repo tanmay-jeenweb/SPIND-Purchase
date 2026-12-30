@@ -148,7 +148,7 @@ export default function CreateGrnPage() {
   return (
     <Layout
       title="Create Goods Receipt Note (GRN)"
-      subtitle="Select an Approved PO, promote any Provisional items into Material Masters, capture bags & supplier batch, and generate SPIND internal batch numbers"
+      subtitle="Material Purchases only: select an Approved Goods PO, promote any Provisional items into Material Masters, capture bags & supplier batch, and generate SPIND internal batch numbers"
     >
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Select PO */}
@@ -178,7 +178,13 @@ export default function CreateGrnPage() {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">GRN Date *</label>
-              <input type="date" value={header.grn_date} onChange={(e) => setHeader({ ...header, grn_date: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" required />
+              <input
+                type="date"
+                value={header.grn_date}
+                onChange={(e) => setHeader({ ...header, grn_date: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2"
+                required
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Store Location *</label>
@@ -244,7 +250,7 @@ export default function CreateGrnPage() {
                 {lines.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                      Select an Approved Purchase Order above to load pending items.
+                      Select an Approved Material Purchase Order above to load pending items. (Service POs skip GRN and go directly to Vendor Bills.)
                     </td>
                   </tr>
                 ) : (

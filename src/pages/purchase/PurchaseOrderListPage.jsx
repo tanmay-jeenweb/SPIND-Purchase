@@ -33,6 +33,13 @@ export default function PurchaseOrderListPage() {
           >
             {row.po_number}
           </button>
+          {row.po_category === 'service' && (
+            <div className="mt-1">
+              <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold">
+                SERVICE PO
+              </span>
+            </div>
+          )}
           {row.revision_no > 0 && (
             <div className="text-[11px] text-slate-500 mt-0.5">Rev #{row.revision_no}</div>
           )}
@@ -121,14 +128,24 @@ export default function PurchaseOrderListPage() {
               <GitBranch className="w-3.5 h-3.5" />
             </button>
           )}
-          {['approved', 'partially_received'].includes(row.effective_status) && !row.has_newer_approved_revision && (
-            <button
-              type="button"
-              onClick={() => navigate(`/store/grn/new?poId=${row.id}`)}
-              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-            >
-              <PackageCheck className="w-3 h-3" /> Receive GRN
-            </button>
+          {['approved', 'partially_received', 'partially_billed'].includes(row.effective_status) && !row.has_newer_approved_revision && (
+            row.po_category === 'service' ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/stock/invoices?poId=${row.id}`)}
+                className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <PackageCheck className="w-3 h-3" /> Bill Service PO
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate(`/store/grn/new?poId=${row.id}`)}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <PackageCheck className="w-3 h-3" /> Receive GRN
+              </button>
+            )
           )}
           <button
             type="button"
@@ -218,11 +235,21 @@ export default function PurchaseOrderListPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100 text-slate-700 uppercase">
                     <tr>
-                      <th className="px-3 py-2.5">Item &amp; Status</th>
-                      <th className="px-3 py-2.5">HSN</th>
-                      <th className="px-3 py-2.5 text-right">Ordered</th>
-                      <th className="px-3 py-2.5 text-right">Recd</th>
-                      <th className="px-3 py-2.5 text-right">Rate</th>
+                      <th className="px-3 py-2.5">{viewPo.po_category === 'service' ? 'Service & Status' : 'Item & Status'}</th>
+                      <th className="px-3 py-2.5">{viewPo.po_category === 'service' ? 'SAC' : 'HSN'}</th>
+                      {viewPo.po_category === 'service' ? (
+                        <>
+                          <th className="px-3 py-2.5">Type</th>
+                          <th className="px-3 py-2.5 text-right">Billed (Taxable)</th>
+                          <th className="px-3 py-2.5 text-right">Service Fee</th>
+                        </>
+                      ) : (
+                        <>
+                          <th className="px-3 py-2.5 text-right">Ordered</th>
+                          <th className="px-3 py-2.5 text-right">Recd</th>
+                          <th className="px-3 py-2.5 text-right">Rate</th>
+                        </>
+                      )}
                       <th className="px-3 py-2.5 text-right">Taxable</th>
                       <th className="px-3 py-2.5 text-right">GST</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
@@ -249,9 +276,20 @@ export default function PurchaseOrderListPage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 font-mono">{it.hsn_code || '—'}</td>
-                        <td className="px-3 py-2.5 text-right font-semibold">{it.quantity} {it.unit}</td>
-                        <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{it.already_received || 0}</td>
+                        <td className="px-3 py-2.5 font-mono">{it.sac_code || it.hsn_code || '—'}</td>
+                        {viewPo.po_category === 'service' ? (
+                          <>
+                            <td className="px-3 py-2.5 font-semibold text-teal-800">{it.service_type || 'Service'}</td>
+                            <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold tabular-nums">
+                              {formatCurrency(it.already_billed_amount || 0)}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="px-3 py-2.5 text-right font-semibold">{it.quantity} {it.unit}</td>
+                            <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{it.already_received || 0}</td>
+                          </>
+                        )}
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(it.rate)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(it.taxable_amount)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">

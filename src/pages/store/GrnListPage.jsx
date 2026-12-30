@@ -119,7 +119,7 @@ export default function GrnListPage() {
   return (
     <Layout
       title="GRN Master (Goods Receipt Notes)"
-      subtitle="Receive goods against Approved POs with automatic SPIND internal batch generation and QC handoff"
+      subtitle="Material purchases only: receive goods against Approved POs with automatic SPIND internal batch generation and QC handoff"
       actions={
         <Link
           to="/store/grn/new"

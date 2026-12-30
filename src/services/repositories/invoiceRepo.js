@@ -1,4 +1,5 @@
 import { loadDb, updateDb, nextId, nextDocNumber, logActivity } from '../storage/db';
+import { enrichPoWithReceipts } from './poRepo';
 
 export function getAllVendorInvoices() {
   const db = loadDb();
@@ -7,8 +8,51 @@ export function getAllVendorInvoices() {
 
 export function getUnbilledGrns() {
   const db = loadDb();
-  const billedGrnIds = new Set((db.vendor_invoices || []).map((inv) => inv.grn_id));
+  const billedGrnIds = new Set((db.vendor_invoices || []).filter((inv) => inv.grn_id).map((inv) => inv.grn_id));
   return (db.grns || []).filter((g) => !billedGrnIds.has(g.id));
+}
+
+export function getUnbilledServicePOs() {
+  const db = loadDb();
+  return (db.purchase_orders || [])
+    .filter((po) => po.po_category === 'service')
+    .map((po) => enrichPoWithReceipts(db, po))
+    .filter(
+      (po) =>
+        !po.has_newer_approved_revision &&
+        ['approved', 'partially_billed'].includes(po.effective_status)
+    )
+    .sort((a, b) => b.id - a.id);
+}
+
+export function getServicePoMatchPreview(poId) {
+  const db = loadDb();
+  const rawPo = (db.purchase_orders || []).find((p) => p.id === Number(poId));
+  if (!rawPo || rawPo.po_category !== 'service') return null;
+  const po = enrichPoWithReceipts(db, rawPo);
+
+  const lines = (po.items || [])
+    .filter((it) => (it.pending_amount ?? it.taxable_amount ?? 0) > 0.01)
+    .map((it) => {
+      const poTaxable = Number(it.taxable_amount ?? it.rate ?? 0);
+      const alreadyBilled = Number(it.already_billed_amount || 0);
+      const pendingAmt = Number(it.pending_amount ?? poTaxable);
+      return {
+        po_item_id: it.id,
+        service_id: it.service_id || null,
+        material_name: it.material_name,
+        service_type: it.service_type || '',
+        sac_code: it.sac_code || it.hsn_code || '',
+        asset_name: it.asset_name || '',
+        po_taxable_amount: poTaxable,
+        already_billed_amount: alreadyBilled,
+        pending_amount: pendingAmt,
+        billed_amount: pendingAmt,
+        gst_percent: Number(it.igst_percent || (Number(it.cgst_percent || 0) + Number(it.sgst_percent || 0)) || 0),
+      };
+    });
+
+  return { po, lines };
 }
 
 export function getGrnMatchPreview(grnId) {
@@ -38,6 +82,9 @@ export function getGrnMatchPreview(grnId) {
     return {
       grn_item_id: gi.id,
       material_name: gi.material_name,
+      service_type: gi.service_type || poItem?.service_type || '',
+      sac_code: gi.sac_code || poItem?.sac_code || gi.hsn_code || '',
+      asset_name: gi.asset_name || poItem?.asset_name || '',
       grade: gi.grade || '',
       unit: gi.unit || '',
       po_qty: poQty,
@@ -89,6 +136,7 @@ export function createVendorInvoice({ grnId, vendorInvoiceNo, invoiceDate, remar
     const created = {
       id: nextId(db.vendor_invoices),
       bill_number: billNo,
+      receipt_type: 'goods',
       grn_id: grn.id,
       grn_number: grn.grn_number,
       po_id: grn.po_id,
@@ -105,6 +153,91 @@ export function createVendorInvoice({ grnId, vendorInvoiceNo, invoiceDate, remar
 
     db.vendor_invoices.unshift(created);
     logActivity(db, 'Accounts / Purchase', '3-Way Match', `Verified ${billNo} vs ${grn.grn_number} (${matchStatus})`);
+    return created;
+  });
+}
+
+export function createServicePoInvoice({
+  poId,
+  vendorInvoiceNo,
+  invoiceDate,
+  serviceDate,
+  technicianName,
+  jobSheetNo,
+  visitNumber,
+  verifiedBy,
+  remarks,
+  lines,
+}) {
+  if (!vendorInvoiceNo?.trim()) throw new Error('Vendor Invoice No. is required.');
+
+  return updateDb((db) => {
+    const rawPo = db.purchase_orders.find((p) => p.id === Number(poId));
+    if (!rawPo || rawPo.po_category !== 'service') {
+      throw new Error('Service Purchase Order not found.');
+    }
+    const po = enrichPoWithReceipts(db, rawPo);
+    if (!['approved', 'partially_billed'].includes(po.effective_status)) {
+      throw new Error(`Service PO ${po.po_number} is "${po.effective_status}" and cannot be billed.`);
+    }
+
+    const billingLines = (lines || []).filter((ln) => Number(ln.billed_amount) > 0);
+    if (billingLines.length === 0) {
+      throw new Error('Enter Billing Amount > 0 for at least one service.');
+    }
+
+    let hasAmountVariance = false;
+
+    const evaluatedLines = billingLines.map((ln) => {
+      const bAmt = +Number(ln.billed_amount || 0).toFixed(2);
+      const pending = Number(ln.pending_amount || 0);
+      const amtOver = bAmt > pending + 0.01 ? +(bAmt - pending).toFixed(2) : 0;
+      if (amtOver > 0.01) hasAmountVariance = true;
+      const tax = +(bAmt * (Number(ln.gst_percent) || 0) / 100).toFixed(2);
+      return {
+        ...ln,
+        billed_amount: bAmt,
+        billed_qty: 1,
+        billed_rate: bAmt,
+        amount_variance: amtOver,
+        line_total: +(bAmt + tax).toFixed(2),
+      };
+    });
+
+    const matchStatus = hasAmountVariance ? 'Variance Flagged' : 'Service PO Matched';
+    const totalAmount = +evaluatedLines.reduce((s, x) => s + x.line_total, 0).toFixed(2);
+    const billNo = nextDocNumber(db, 'BILL', 'BILL');
+
+    const created = {
+      id: nextId(db.vendor_invoices),
+      bill_number: billNo,
+      receipt_type: 'service',
+      grn_id: null,
+      grn_number: 'No GRN (Service)',
+      po_id: po.id,
+      po_number: po.po_number,
+      vendor_name: po.name,
+      service_date: serviceDate || invoiceDate || new Date().toISOString().split('T')[0],
+      technician_name: (technicianName || '').trim(),
+      job_sheet_no: (jobSheetNo || '').trim(),
+      visit_number: (visitNumber || '').trim(),
+      verified_by: (verifiedBy || '').trim(),
+      vendor_invoice_no: vendorInvoiceNo.trim(),
+      invoice_date: invoiceDate || new Date().toISOString().split('T')[0],
+      match_status: matchStatus,
+      total_amount: totalAmount,
+      remarks: remarks || '',
+      lines: evaluatedLines,
+      created_at: new Date().toISOString(),
+    };
+
+    db.vendor_invoices.unshift(created);
+    logActivity(
+      db,
+      'Accounts / Purchase',
+      'Service PO Billing (No GRN)',
+      `Verified ${billNo} directly against ${po.po_number} (${matchStatus})`
+    );
     return created;
   });
 }

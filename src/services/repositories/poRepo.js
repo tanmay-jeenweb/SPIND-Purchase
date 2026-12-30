@@ -1,8 +1,27 @@
 import { loadDb, updateDb, nextId, nextDocNumber, logActivity } from '../storage/db';
 import { recomputePrFulfillmentStatus } from './prRepo';
 
-export function getPoLineReceivedMap(db, poId) {
-  // Map of po_item_id -> net received qty (GRN received - QC 'replace' qty)
+export function getPoLineReceivedMap(db, poId, isServicePo = false) {
+  if (isServicePo) {
+    // Service POs do NOT go through GRN — fulfillment is tracked by billed taxable amount via Vendor Invoices
+    const billedByPoItem = {};
+    (db.vendor_invoices || []).forEach((inv) => {
+      if (inv.po_id !== Number(poId)) return;
+      (inv.lines || []).forEach((ln) => {
+        const key = ln.po_item_id || (ln.service_id ? `srv_${ln.service_id}` : null);
+        if (key) {
+          const lineAmt =
+            ln.billed_amount !== undefined
+              ? Number(ln.billed_amount || 0)
+              : +(Number(ln.billed_qty || 1) * Number(ln.billed_rate || 0)).toFixed(2);
+          billedByPoItem[key] = +(Number(billedByPoItem[key] || 0) + lineAmt).toFixed(2);
+        }
+      });
+    });
+    return billedByPoItem;
+  }
+
+  // Goods POs: Map of po_item_id -> net received qty (GRN received - QC 'replace' qty)
   const replacedByGrnItem = {};
   (db.qcs || []).forEach((qc) => {
     (qc.items || []).forEach((qi) => {
@@ -25,8 +44,21 @@ export function getPoLineReceivedMap(db, poId) {
 }
 
 export function enrichPoWithReceipts(db, po) {
-  const recMap = getPoLineReceivedMap(db, po.id);
+  const isServicePo = po.po_category === 'service';
+  const recMap = getPoLineReceivedMap(db, po.id, isServicePo);
   const enrichedItems = (po.items || []).map((it) => {
+    if (isServicePo) {
+      const alreadyBilledAmount = recMap[it.id] ?? recMap[it.service_id ? `srv_${it.service_id}` : null] ?? 0;
+      const taxable = Number(it.taxable_amount ?? it.rate ?? 0);
+      const pendingAmount = +Math.max(0, taxable - alreadyBilledAmount).toFixed(2);
+      return {
+        ...it,
+        already_billed_amount: alreadyBilledAmount,
+        pending_amount: pendingAmount,
+        already_received: alreadyBilledAmount,
+        pending_qty: pendingAmount > 0.01 ? 1 : 0,
+      };
+    }
     const alreadyReceived = recMap[it.id] ?? recMap[`mat_${it.material_id}`] ?? 0;
     const pendingQty = Math.max(0, Number(it.quantity || 0) - alreadyReceived);
     return {
@@ -38,10 +70,17 @@ export function enrichPoWithReceipts(db, po) {
 
   let effectiveStatus = po.status;
   if (po.status === 'approved' && enrichedItems.length > 0) {
-    const allReceived = enrichedItems.every((it) => it.pending_qty <= 0);
-    const anyReceived = enrichedItems.some((it) => it.already_received > 0);
-    if (allReceived) effectiveStatus = 'closed';
-    else if (anyReceived) effectiveStatus = 'partially_received';
+    if (isServicePo) {
+      const allBilled = enrichedItems.every((it) => it.pending_amount <= 0.01);
+      const anyBilled = enrichedItems.some((it) => it.already_billed_amount > 0);
+      if (allBilled) effectiveStatus = 'closed';
+      else if (anyBilled) effectiveStatus = 'partially_billed';
+    } else {
+      const allDone = enrichedItems.every((it) => it.pending_qty <= 0);
+      const anyDone = enrichedItems.some((it) => it.already_received > 0);
+      if (allDone) effectiveStatus = 'closed';
+      else if (anyDone) effectiveStatus = 'partially_received';
+    }
   }
 
   const basePo = /-\d{3}$/.test(po.po_number)
@@ -55,7 +94,9 @@ export function enrichPoWithReceipts(db, po) {
   });
 
   const pendingPromotionCount = enrichedItems.filter(
-    (it) => it.item_mode === 'provisional_stock' && it.promotion_status === 'pending_promotion'
+    (it) =>
+      (it.item_mode === 'provisional_stock' || it.item_mode === 'provisional_service') &&
+      it.promotion_status === 'pending_promotion'
   ).length;
 
   return {
@@ -145,13 +186,23 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
     }
 
     const normalizedItems = itemsData.map((raw) => {
-      const qty = Number(raw.quantity);
-      if (!qty || qty <= 0) throw new Error(`Quantity must be > 0 for "${raw.material_name}".`);
+      const isServiceLine =
+        headerData.po_category === 'service' ||
+        raw.item_mode === 'service_catalog' ||
+        raw.item_mode === 'provisional_service';
+      const qty = isServiceLine ? (Number(raw.quantity) || 1) : Number(raw.quantity);
+      if (!isServiceLine && (!qty || qty <= 0)) throw new Error(`Quantity must be > 0 for "${raw.material_name}".`);
+      const normalizedRaw = isServiceLine ? { ...raw, quantity: qty } : raw;
 
-      // PRE-PO MATERIAL MASTER GATE
+      // PRE-PO MATERIAL / SERVICE MASTER GATE
       if (raw.item_mode === 'provisional_stock' && !raw.material_id) {
         throw new Error(
           `Material Master Required: "${raw.material_name}" (${raw.provisional_code || 'Unlisted'}) must be added to SPIND Material Master (or mapped to an existing SKU) before creating a Purchase Order.`
+        );
+      }
+      if (raw.item_mode === 'provisional_service' && !raw.service_id) {
+        throw new Error(
+          `Service Master Required: "${raw.material_name}" (${raw.provisional_code || 'Unlisted'}) must be added to SPIND Service Master (or mapped to an existing service) before creating a Service PO.`
         );
       }
 
@@ -177,7 +228,7 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
         }
       }
 
-      const calc = recalcPoItem(raw);
+      const calc = recalcPoItem(normalizedRaw);
       return {
         id: mode === 'revise' ? ++maxItemId : (raw.id || ++maxItemId),
         pr_id: raw.pr_id ? Number(raw.pr_id) : null,
@@ -187,8 +238,26 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
         is_alternate_material: Boolean(raw.is_alternate_material),
         requested_material_name: raw.requested_material_name || '',
         provisional_code: raw.provisional_code || '',
-        promotion_status: raw.promotion_status || (raw.item_mode === 'provisional_stock' ? 'pending_promotion' : raw.item_mode === 'non_stock_expense' ? 'non_stock' : 'catalog'),
+        promotion_status:
+          raw.promotion_status ||
+          (raw.item_mode === 'provisional_stock' || raw.item_mode === 'provisional_service'
+            ? 'pending_promotion'
+            : raw.item_mode === 'service_catalog'
+              ? 'service_catalog'
+              : raw.item_mode === 'non_stock_expense'
+                ? 'non_stock'
+                : 'catalog'),
         material_id: raw.material_id ? Number(raw.material_id) : null,
+        service_id: raw.service_id ? Number(raw.service_id) : null,
+        service_type: raw.service_type || '',
+        sac_code: raw.sac_code || '',
+        asset_id: raw.asset_id ? Number(raw.asset_id) : null,
+        asset_name: raw.asset_name || '',
+        contract_start_date: raw.contract_start_date || '',
+        contract_end_date: raw.contract_end_date || '',
+        visit_frequency: raw.visit_frequency || '',
+        scheduled_visits: Number(raw.scheduled_visits) || 0,
+        spares_included: Boolean(raw.spares_included),
         material_name: raw.material_name || '',
         material_type: raw.material_type || '',
         material_group_id: raw.material_group_id ? Number(raw.material_group_id) : null,
@@ -213,6 +282,11 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
     });
 
     const grandTotal = +normalizedItems.reduce((s, x) => s + Number(x.total_amount || 0), 0).toFixed(2);
+    const poCategory =
+      headerData.po_category ||
+      (normalizedItems.some((it) => it.item_mode === 'service_catalog' || it.item_mode === 'provisional_service')
+        ? 'service'
+        : 'goods');
     const linkedPrIds = [...new Set(normalizedItems.map((i) => i.pr_id).filter(Boolean))];
     const linkedPrNumbers = [...new Set(normalizedItems.map((i) => i.pr_number).filter(Boolean))];
 
@@ -260,6 +334,10 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
       let nextRev = existing.revision_no || 0;
       if (existing.status === 'approved' || existing.status === 'rejected') nextRev += 1;
       Object.assign(existing, {
+        po_category: poCategory,
+        contract_start_date: headerData.contract_start_date || '',
+        contract_end_date: headerData.contract_end_date || '',
+        billing_schedule: headerData.billing_schedule || '',
         po_date: headerData.po_date || existing.po_date,
         vendor_id: headerData.vendor_id ? Number(headerData.vendor_id) : null,
         name: headerData.name,
@@ -291,6 +369,10 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
     const created = {
       id: nextId(db.purchase_orders),
       po_number: poNumber,
+      po_category: poCategory,
+      contract_start_date: headerData.contract_start_date || '',
+      contract_end_date: headerData.contract_end_date || '',
+      billing_schedule: headerData.billing_schedule || (poCategory === 'service' ? 'On Completion' : ''),
       po_date: headerData.po_date || new Date().toISOString().split('T')[0],
       vendor_id: headerData.vendor_id ? Number(headerData.vendor_id) : null,
       name: headerData.name,
@@ -378,6 +460,8 @@ export function deletePO(poId) {
     const numId = Number(poId);
     const hasGrn = (db.grns || []).some((g) => g.po_id === numId);
     if (hasGrn) throw new Error('Cannot delete PO that already has GRNs recorded.');
+    const hasBill = (db.vendor_invoices || []).some((b) => b.po_id === numId);
+    if (hasBill) throw new Error('Cannot delete PO that already has Vendor Bills recorded.');
     const po = db.purchase_orders.find((p) => p.id === numId);
     if (po) {
       adjustPrOrderedQty(db, po.items, -1);

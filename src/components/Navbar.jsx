@@ -33,7 +33,8 @@ const NAV_GROUPS = [
     items: [
       { label: 'Material Master (All Types)', path: '/masters/materials', desc: 'SPIND 8 Material Types, codes & HSN' },
       { label: 'Raw Material Master', path: '/masters/raw-materials', desc: 'RM Grades, groups & ready-for-purchase' },
-      { label: 'Provisional Promotion Queue', path: '/masters/provisional-queue', desc: 'Unlisted items awaiting SKU promotion' },
+      { label: 'Service Master & Assets', path: '/masters/services', desc: 'One-Time, AMC, Calibration & Company Machines' },
+      { label: 'Provisional Promotion Queue', path: '/masters/provisional-queue', desc: 'Unlisted materials, services & vendors awaiting Master' },
       { label: 'Material Types, Groups & Units', path: '/masters/classifications', desc: 'Material types (FG/RM/SC/PM), groups, RM groups & units' },
       { label: 'Vendor Master', path: '/masters/vendors', desc: 'Suppliers, GSTIN, state code & payment terms' },
       { label: 'Locations, T&C & Settings', path: '/masters/settings', desc: 'Warehouses, T&C templates & batch year' },
@@ -56,8 +57,8 @@ const NAV_GROUPS = [
     label: 'Store & QC',
     icon: Warehouse,
     items: [
-      { label: 'GRN Master', path: '/store/grn', desc: 'Receive POs, Pre-GRN Promotion & batch numbers' },
-      { label: 'Quality Control (QC)', path: '/store/qc', desc: 'Inspect GRN & MA batches (Approve / Reject / Replace)' },
+      { label: 'GRN Master', path: '/store/grn', desc: 'Material purchases only: receive Goods POs & batch numbers' },
+      { label: 'Quality Control (QC)', path: '/store/qc', desc: 'Inspect GRN & MA material batches (Approve / Reject / Replace)' },
       { label: 'Material Add (Direct)', path: '/store/material-add', desc: 'Non-PO material additions (Job-work / Opening)' },
       { label: 'Material Remove (Issue/Scrap)', path: '/store/material-remove', desc: 'Issue or deduct from active batches' },
     ],
@@ -69,7 +70,7 @@ const NAV_GROUPS = [
     items: [
       { label: 'Stock Status (Material & Batch)', path: '/stock/status', desc: 'On-hand vs Minimum Balance & batch breakdown' },
       { label: 'Stock Book Ledger', path: '/stock/book', desc: 'Complete IN / OUT running balance ledger' },
-      { label: 'Vendor Bills & 3-Way Match', path: '/stock/invoices', desc: 'Verify PO ↔ GRN QC ↔ Vendor Invoice' },
+      { label: 'Vendor Bills & 3-Way Match', path: '/stock/invoices', desc: 'Goods 3-Way Match (PO↔GRN↔Bill) & Direct Service PO Billing (No GRN)' },
     ],
   },
 ];
@@ -92,7 +93,13 @@ export default function Navbar({ title }) {
   const pendingPrCount = (db.purchase_requisitions || []).filter((p) => p.status === 'pending').length;
   const pendingPoCount = (db.purchase_orders || []).filter((p) => p.status === 'pending').length;
   const pendingPrMatPromoCount = (db.purchase_requisitions || []).reduce(
-    (acc, pr) => acc + pr.items.filter((i) => i.item_mode === 'provisional_stock' && i.promotion_status === 'pending_promotion').length,
+    (acc, pr) =>
+      acc +
+      pr.items.filter(
+        (i) =>
+          (i.item_mode === 'provisional_stock' || i.item_mode === 'provisional_service') &&
+          i.promotion_status === 'pending_promotion'
+      ).length,
     0
   );
   const pendingRfqAltPromoCount = (db.rfqs || []).reduce(

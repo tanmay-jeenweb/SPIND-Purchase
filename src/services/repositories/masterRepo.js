@@ -10,6 +10,8 @@ export function getMastersSnapshot() {
     rmGroups: db.rm_groups || [],
     materials: db.materials || [],
     rawMaterials: db.raw_materials || [],
+    services: db.services || [],
+    assets: db.assets || [],
     vendors: db.vendors || [],
     locations: db.locations || [],
     jobParties: db.job_parties || [],
@@ -688,5 +690,302 @@ export function promoteUnlistedVendor({
     );
 
     return { targetVendor, promoStatus };
+  });
+}
+
+// ================================
+// SERVICE MASTER & ASSET REGISTRY
+// ================================
+
+export function suggestNextServiceCode() {
+  const db = loadDb();
+  const nums = (db.services || [])
+    .map((s) => {
+      const m = String(s.service_code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter((n) => n > 0);
+  const next = nums.length > 0 ? Math.max(...nums) + 1 : (db.services?.length || 0) + 1;
+  return `SRV-${String(next).padStart(3, '0')}`;
+}
+
+export function findSimilarServices(nameQuery) {
+  const q = (nameQuery || '').trim().toLowerCase();
+  if (q.length < 3) return [];
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const db = loadDb();
+  return (db.services || [])
+    .filter((s) => {
+      const hay = `${s.service_code} ${s.service_name} ${s.service_type} ${s.sac_code || ''}`.toLowerCase();
+      return tokens.some((t) => hay.includes(t));
+    })
+    .slice(0, 5);
+}
+
+export function validateAndBuildService(db, payload, editId = null) {
+  const serviceName = (payload.service_name || '').trim();
+  const serviceCode = (payload.service_code || '').trim().toUpperCase();
+  const serviceType = (payload.service_type || 'One-Time').trim();
+  if (!serviceName) throw new Error('Service Name is required.');
+  if (!serviceCode) throw new Error('Service Code is required (e.g., SRV-001).');
+
+  const dup = (db.services || []).find(
+    (s) => s.service_code.toLowerCase() === serviceCode.toLowerCase() && s.id !== Number(editId)
+  );
+  if (dup) throw new Error(`Service code "${serviceCode}" already exists (${dup.service_name}).`);
+
+  const unitObj = (db.units || []).find((u) => u.id === Number(payload.unit_id)) ||
+    (db.units || []).find((u) => u.unit_name === payload.unit_name);
+
+  return {
+    service_code: serviceCode,
+    service_name: serviceName,
+    service_type: serviceType,
+    sac_code: (payload.sac_code || '').trim(),
+    unit_id: unitObj ? unitObj.id : null,
+    unit_name: unitObj ? unitObj.unit_name : (payload.unit_name || 'Job'),
+    gst_percent: String(payload.gst_percent ?? '18'),
+    default_rate: Number(payload.default_rate) || 0,
+    expense_head: (payload.expense_head || '').trim(),
+    visit_frequency: (payload.visit_frequency || (serviceType === 'AMC' ? 'Quarterly' : 'One-Time')).trim(),
+    default_visits: Number(payload.default_visits) || (serviceType === 'AMC' ? 4 : 1),
+    spares_included: Boolean(payload.spares_included),
+    description: (payload.description || '').trim(),
+    active: payload.active !== undefined ? Boolean(payload.active) : true,
+  };
+}
+
+export function saveService(payload, editId = null) {
+  return updateDb((db) => {
+    db.services = db.services || [];
+    const built = validateAndBuildService(db, payload, editId);
+    if (editId) {
+      const idx = db.services.findIndex((s) => s.id === Number(editId));
+      if (idx === -1) throw new Error('Service not found.');
+      db.services[idx] = { ...db.services[idx], ...built };
+      logActivity(db, 'Master Admin', 'Service Master', `Updated service ${built.service_code} - ${built.service_name}`);
+      return db.services[idx];
+    }
+    const created = {
+      id: nextId(db.services),
+      ...built,
+      created_at: new Date().toISOString(),
+    };
+    db.services.unshift(created);
+    logActivity(db, 'Master Admin', 'Service Master', `Created service ${created.service_code} - ${created.service_name}`);
+    return created;
+  });
+}
+
+export function toggleServiceActive(id) {
+  return updateDb((db) => {
+    const srv = (db.services || []).find((s) => s.id === Number(id));
+    if (!srv) throw new Error('Service not found.');
+    srv.active = !srv.active;
+    return srv;
+  });
+}
+
+export function deleteService(id) {
+  return updateDb((db) => {
+    const numId = Number(id);
+    const usedInPr = (db.purchase_requisitions || []).some((pr) =>
+      pr.items.some((it) => it.service_id === numId)
+    );
+    const usedInPo = (db.purchase_orders || []).some((po) =>
+      po.items.some((it) => it.service_id === numId)
+    );
+    if (usedInPr || usedInPo) {
+      throw new Error('Cannot delete: service has linked PR or Service PO history. Deactivate it instead.');
+    }
+    db.services = (db.services || []).filter((s) => s.id !== numId);
+  });
+}
+
+export function suggestNextAssetCode() {
+  const db = loadDb();
+  const nums = (db.assets || [])
+    .map((a) => {
+      const m = String(a.asset_code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter((n) => n > 0);
+  const next = nums.length > 0 ? Math.max(...nums) + 1 : (db.assets?.length || 0) + 1;
+  return `AST-${String(next).padStart(3, '0')}`;
+}
+
+export function saveAsset(payload, editId = null) {
+  const assetCode = (payload.asset_code || '').trim().toUpperCase();
+  const assetName = (payload.asset_name || '').trim();
+  if (!assetCode || !assetName) throw new Error('Asset Code and Asset Name are required.');
+  return updateDb((db) => {
+    db.assets = db.assets || [];
+    const dup = db.assets.find(
+      (a) => a.asset_code.toLowerCase() === assetCode.toLowerCase() && a.id !== Number(editId)
+    );
+    if (dup) throw new Error(`Asset code "${assetCode}" already exists.`);
+    const rec = {
+      asset_code: assetCode,
+      asset_name: assetName,
+      department: (payload.department || '').trim(),
+      location: (payload.location || '').trim(),
+      serial_no: (payload.serial_no || '').trim(),
+      active: payload.active !== undefined ? Boolean(payload.active) : true,
+    };
+    if (editId) {
+      const idx = db.assets.findIndex((a) => a.id === Number(editId));
+      if (idx === -1) throw new Error('Asset not found.');
+      db.assets[idx] = { ...db.assets[idx], ...rec };
+      return db.assets[idx];
+    }
+    const created = { id: nextId(db.assets), ...rec };
+    db.assets.unshift(created);
+    logActivity(db, 'Master Admin', 'Asset Registry', `Added asset ${assetCode} - ${assetName}`);
+    return created;
+  });
+}
+
+export function deleteAsset(id) {
+  return updateDb((db) => {
+    db.assets = (db.assets || []).filter((a) => a.id !== Number(id));
+  });
+}
+
+export function getProvisionalServicesQueue() {
+  const db = loadDb();
+  const map = new Map();
+
+  (db.purchase_requisitions || []).forEach((pr) => {
+    (pr.items || []).forEach((it) => {
+      if (it.item_mode === 'provisional_service' && it.provisional_code) {
+        if (!map.has(it.provisional_code)) {
+          map.set(it.provisional_code, {
+            provisional_code: it.provisional_code,
+            service_name: it.material_name,
+            service_type: it.service_type || 'One-Time',
+            sac_code: it.sac_code || it.hsn_code || '',
+            unit: it.unit || 'Job',
+            gst_percent: it.gst_percent || '18',
+            expense_head: it.expense_head || '',
+            asset_name: it.asset_name || '',
+            specs: it.specs || '',
+            promotion_status: it.promotion_status,
+            promoted_service_id: it.promoted_service_id || it.service_id || null,
+            pr_numbers: [],
+            po_numbers: [],
+          });
+        }
+        const entry = map.get(it.provisional_code);
+        if (!entry.pr_numbers.includes(pr.pr_number)) entry.pr_numbers.push(pr.pr_number);
+      }
+    });
+  });
+
+  (db.purchase_orders || []).forEach((po) => {
+    (po.items || []).forEach((it) => {
+      if (it.provisional_code && map.has(it.provisional_code)) {
+        const entry = map.get(it.provisional_code);
+        if (!entry.po_numbers.includes(po.po_number)) entry.po_numbers.push(po.po_number);
+      }
+    });
+  });
+
+  return Array.from(map.values());
+}
+
+export function promoteProvisionalService({
+  provisionalCode,
+  mode, // 'new' | 'map_existing'
+  newServicePayload,
+  existingServiceId,
+  actorName = 'Master Data Admin',
+}) {
+  if (!provisionalCode) throw new Error('Provisional service code is required.');
+
+  return updateDb((db) => {
+    db.services = db.services || [];
+    let targetService = null;
+
+    if (mode === 'new') {
+      const built = validateAndBuildService(db, newServicePayload);
+      targetService = {
+        id: nextId(db.services),
+        ...built,
+        created_at: new Date().toISOString(),
+      };
+      db.services.unshift(targetService);
+    } else if (mode === 'map_existing') {
+      targetService = db.services.find((s) => s.id === Number(existingServiceId));
+      if (!targetService) throw new Error('Selected existing service not found.');
+    } else {
+      throw new Error('Invalid service promotion mode.');
+    }
+
+    const promoStatus = mode === 'new' ? 'promoted' : 'mapped_existing';
+    const now = new Date().toISOString();
+
+    (db.purchase_requisitions || []).forEach((pr) => {
+      (pr.items || []).forEach((it) => {
+        if (it.provisional_code === provisionalCode) {
+          it.service_id = targetService.id;
+          it.material_name = targetService.service_name;
+          it.service_type = targetService.service_type;
+          it.material_type = `Service (${targetService.service_type})`;
+          it.sac_code = targetService.sac_code || it.sac_code;
+          it.hsn_code = targetService.sac_code || it.hsn_code;
+          it.unit = targetService.unit_name || it.unit;
+          it.gst_percent = targetService.gst_percent || it.gst_percent;
+          it.expense_head = targetService.expense_head || it.expense_head;
+          it.promotion_status = promoStatus;
+          it.promoted_service_id = targetService.id;
+          it.promoted_at = now;
+          it.promoted_by = actorName;
+        }
+      });
+    });
+
+    (db.rfqs || []).forEach((rfq) => {
+      (rfq.lines || []).forEach((ln) => {
+        if (ln.provisional_code === provisionalCode) {
+          ln.service_id = targetService.id;
+          ln.material_name = targetService.service_name;
+          ln.service_type = targetService.service_type;
+          ln.material_type = `Service (${targetService.service_type})`;
+          ln.sac_code = targetService.sac_code || ln.sac_code;
+          ln.hsn_code = targetService.sac_code || ln.hsn_code;
+          ln.unit = targetService.unit_name || ln.unit;
+          ln.gst_percent = targetService.gst_percent || ln.gst_percent;
+          ln.promotion_status = promoStatus;
+        }
+      });
+    });
+
+    (db.purchase_orders || []).forEach((po) => {
+      (po.items || []).forEach((it) => {
+        if (it.provisional_code === provisionalCode) {
+          it.service_id = targetService.id;
+          it.material_name = targetService.service_name;
+          it.service_type = targetService.service_type;
+          it.material_type = `Service (${targetService.service_type})`;
+          it.sac_code = targetService.sac_code || it.sac_code;
+          it.hsn_code = targetService.sac_code || it.hsn_code;
+          it.unit = targetService.unit_name || it.unit;
+          it.expense_head = targetService.expense_head || it.expense_head;
+          it.promotion_status = promoStatus;
+          it.promoted_service_id = targetService.id;
+          it.promoted_at = now;
+          it.promoted_by = actorName;
+        }
+      });
+    });
+
+    logActivity(
+      db,
+      actorName,
+      'Service Master Promotion',
+      `${provisionalCode} ${mode === 'new' ? 'promoted to' : 'mapped to'} ${targetService.service_code} (${targetService.service_name})`
+    );
+
+    return { targetService, promoStatus };
   });
 }

@@ -13,6 +13,7 @@ import {
   Layers,
   FlaskConical,
   Scale,
+  Wrench,
 } from 'lucide-react';
 import Layout from '../components/Layout';
 import StatusBadge from '../components/StatusBadge';
@@ -21,7 +22,7 @@ import { useErp } from '../context/ErpContext';
 import { getAllPOs } from '../services/repositories/poRepo';
 import { getPendingQcDocuments } from '../services/repositories/grnQcRepo';
 import { getStockSummaryByMaterial } from '../services/repositories/stockRepo';
-import { getProvisionalQueue } from '../services/repositories/masterRepo';
+import { getProvisionalQueue, getProvisionalServicesQueue } from '../services/repositories/masterRepo';
 import { formatCurrency, formatDate } from '../utils/formatters';
 
 export default function Dashboard() {
@@ -34,11 +35,14 @@ export default function Dashboard() {
   const stockSummary = getStockSummaryByMaterial();
   const lowStockItems = stockSummary.filter((m) => m.is_low_stock);
   const provisionalQueue = getProvisionalQueue().filter((p) => p.promotion_status === 'pending_promotion');
+  const provisionalServiceQueue = getProvisionalServicesQueue().filter((p) => p.promotion_status === 'pending_promotion');
 
   const rfqs = db.rfqs || [];
   const pendingPrApproval = prs.filter((p) => p.status === 'pending');
   const openRfqCount = rfqs.filter((r) => r.status !== 'closed').length;
-  const openPos = pos.filter((p) => ['approved', 'partially_received'].includes(p.effective_status));
+  const openPos = pos.filter(
+    (p) => p.po_category !== 'service' && ['approved', 'partially_received'].includes(p.effective_status)
+  );
   const pendingPoApproval = pos.filter((p) => p.status === 'pending');
 
   const pipeline = [
@@ -60,7 +64,7 @@ export default function Dashboard() {
     },
     {
       step: '3. Add Unlisted to Master',
-      count: provisionalQueue.length,
+      count: provisionalQueue.length + provisionalServiceQueue.length,
       sub: 'Required before PO creation',
       to: '/masters/provisional-queue',
       icon: Sparkles,
@@ -103,6 +107,12 @@ export default function Dashboard() {
             className="px-4 py-2 rounded-lg bg-[#043464] hover:bg-[#03274b] text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs"
           >
             <Plus className="w-4 h-4" /> Raise Purchase Requisition
+          </Link>
+          <Link
+            to="/purchase/requisitions/new?category=service"
+            className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs"
+          >
+            <Wrench className="w-4 h-4" /> Raise Service PR (Repair/AMC)
           </Link>
           <Link
             to="/purchase/orders/new"

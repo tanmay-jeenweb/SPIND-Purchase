@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, ClipboardList, AlertCircle, Save, Sparkles, AlertTriangle, Scale } from 'lucide-react';
+import { Plus, Trash2, ClipboardList, AlertCircle, Save, Sparkles, AlertTriangle, Scale, Wrench } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import StatusBadge from '../../components/StatusBadge';
 import PromoteMaterialModal from '../../components/PromoteMaterialModal';
+import PromoteServiceModal from '../../components/PromoteServiceModal';
 import { useErp } from '../../context/ErpContext';
+import { BILLING_SCHEDULES } from '../../data/seedData';
 import { getConvertiblePRs } from '../../services/repositories/prRepo';
 import { getAllRfqs, getRfqById } from '../../services/repositories/rfqRepo';
 import { getPOById, recalcPoItem, savePO } from '../../services/repositories/poRepo';
@@ -49,18 +51,29 @@ function buildPoItemsFromRfq(rfq, winner, intra) {
       provisional_code: ln.provisional_code || '',
       promotion_status:
         ln.promotion_status ||
-        (ln.item_mode === 'provisional_stock'
-          ? ln.material_id
-            ? 'promoted'
-            : 'pending_promotion'
-          : ln.item_mode === 'non_stock_expense'
-            ? 'non_stock'
-            : 'catalog'),
-      material_id: ln.material_id,
+        (ln.item_mode === 'provisional_stock' || ln.item_mode === 'provisional_service'
+          ? (ln.material_id || ln.service_id ? 'promoted' : 'pending_promotion')
+          : ln.item_mode === 'service_catalog'
+            ? 'service_catalog'
+            : ln.item_mode === 'non_stock_expense'
+              ? 'non_stock'
+              : 'catalog'),
+      material_id: ln.material_id || null,
+      service_id: ln.service_id || null,
+      service_type: ln.service_type || '',
+      sac_code: ln.sac_code || ln.hsn_code || '',
+      asset_id: ln.asset_id || null,
+      asset_name: ln.asset_name || '',
+      contract_start_date: ln.contract_start_date || '',
+      contract_end_date: ln.contract_end_date || '',
+      visit_frequency: ln.visit_frequency || '',
+      scheduled_visits: ln.scheduled_visits || 0,
+      spares_included: Boolean(winner.spares_included ?? ln.spares_included),
+      expense_head: ln.expense_head || '',
       material_name: ln.material_name,
       material_type: ln.material_type,
       grade: ln.grade || '',
-      hsn_code: ln.hsn_code || '',
+      hsn_code: ln.hsn_code || ln.sac_code || '',
       unit: ln.unit || '',
       quantity: ln.qty,
       rate: lq.rate || ln.estimated_rate || 0,
@@ -74,6 +87,10 @@ function buildPoItemsFromRfq(rfq, winner, intra) {
 
 function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, convertiblePrs }) {
   const defaultHeader = {
+    po_category: 'goods',
+    contract_start_date: '',
+    contract_end_date: '',
+    billing_schedule: 'On Completion',
     vendor_id: '',
     name: '',
     po_date: new Date().toISOString().split('T')[0],
@@ -98,6 +115,10 @@ function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, conv
     if (po) {
       return {
         header: {
+          po_category: po.po_category || 'goods',
+          contract_start_date: po.contract_start_date || '',
+          contract_end_date: po.contract_end_date || '',
+          billing_schedule: po.billing_schedule || 'On Completion',
           vendor_id: po.vendor_id ? String(po.vendor_id) : '',
           name: po.name || '',
           po_date: po.po_date || defaultHeader.po_date,
@@ -129,9 +150,14 @@ function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, conv
         const v = (db.vendors || []).find((x) => x.id === winner.vendor_id);
         const intra = v?.state_code === orgStateCode;
         const built = buildPoItemsFromRfq(rfq, winner, intra);
+        const amcLine = built.find((b) => b.contract_start_date && b.contract_end_date);
         return {
           header: {
             ...defaultHeader,
+            po_category: rfq.rfq_category || 'goods',
+            contract_start_date: amcLine?.contract_start_date || '',
+            contract_end_date: amcLine?.contract_end_date || '',
+            billing_schedule: winner.billing_schedule || (amcLine ? 'Quarterly' : 'On Completion'),
             vendor_id: String(winner.vendor_id),
             name: winner.vendor_name,
             address: v?.address || '',
@@ -159,13 +185,23 @@ function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, conv
           item_mode: oi.item_mode,
           provisional_code: oi.provisional_code || '',
           promotion_status: oi.promotion_status,
-          material_id: oi.material_id,
+          material_id: oi.material_id || null,
+          service_id: oi.service_id || null,
+          service_type: oi.service_type || '',
+          sac_code: oi.sac_code || oi.hsn_code || '',
+          asset_id: oi.asset_id || null,
+          asset_name: oi.asset_name || '',
+          contract_start_date: oi.contract_start_date || '',
+          contract_end_date: oi.contract_end_date || '',
+          visit_frequency: oi.visit_frequency || '',
+          scheduled_visits: oi.scheduled_visits || 0,
+          spares_included: Boolean(oi.spares_included),
           material_name: oi.material_name,
           material_type: oi.material_type,
           material_group_id: oi.material_group_id,
           rm_group_id: oi.rm_group_id,
           grade: oi.grade || '',
-          hsn_code: oi.hsn_code || '',
+          hsn_code: oi.hsn_code || oi.sac_code || '',
           unit: oi.unit || '',
           expense_head: oi.expense_head || '',
           max_pr_remaining: oi.remaining_qty,
@@ -177,7 +213,17 @@ function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, conv
           igst_percent: 0,
         });
       });
-      return { header: defaultHeader, items };
+      const amcLine = items.find((b) => b.contract_start_date && b.contract_end_date);
+      return {
+        header: {
+          ...defaultHeader,
+          po_category: pr.pr_category || 'goods',
+          contract_start_date: amcLine?.contract_start_date || '',
+          contract_end_date: amcLine?.contract_end_date || '',
+          billing_schedule: amcLine ? 'Quarterly' : 'On Completion',
+        },
+        items,
+      };
     }
   }
 
@@ -205,12 +251,15 @@ export default function CreatePurchaseOrderPage() {
   const [selectedPrPicker, setSelectedPrPicker] = useState(prIdParam || '');
   const [selectedRfqPicker, setSelectedRfqPicker] = useState(rfqIdParam || '');
   const [promoteTarget, setPromoteTarget] = useState(null);
+  const [promoteServiceTarget, setPromoteServiceTarget] = useState(null);
 
   // Direct manual item adder (for Direct PO mode)
   const [directDraft, setDirectDraft] = useState({
     material_type: 'Raw Materials',
     material_id: '',
     grade: '',
+    service_id: '',
+    asset_id: '',
     quantity: '',
     rate: '',
     discount_percent: '0',
@@ -259,8 +308,14 @@ export default function CreatePurchaseOrderPage() {
     if (!winner) return;
     const v = (db.vendors || []).find((x) => x.id === winner.vendor_id);
     const intra = v?.state_code === orgStateCode;
+    const built = buildPoItemsFromRfq(rfq, winner, intra);
+    const amcLine = built.find((b) => b.contract_start_date && b.contract_end_date);
     setHeader((prev) => ({
       ...prev,
+      po_category: rfq.rfq_category || 'goods',
+      contract_start_date: amcLine?.contract_start_date || '',
+      contract_end_date: amcLine?.contract_end_date || '',
+      billing_schedule: winner.billing_schedule || (amcLine ? 'Quarterly' : 'On Completion'),
       vendor_id: String(winner.vendor_id),
       name: winner.vendor_name,
       address: v?.address || '',
@@ -270,7 +325,6 @@ export default function CreatePurchaseOrderPage() {
       payment_terms: winner.payment_terms || v?.payment_terms || 'Net 30 Days',
       rfq_id: rfq.id,
     }));
-    const built = buildPoItemsFromRfq(rfq, winner, intra);
     setItems(built);
     toast.success(`Loaded awarded quotation ${rfq.rfq_number} (${winner.vendor_name})`);
   }
@@ -291,13 +345,23 @@ export default function CreatePurchaseOrderPage() {
           item_mode: oi.item_mode,
           provisional_code: oi.provisional_code || '',
           promotion_status: oi.promotion_status,
-          material_id: oi.material_id,
+          material_id: oi.material_id || null,
+          service_id: oi.service_id || null,
+          service_type: oi.service_type || '',
+          sac_code: oi.sac_code || oi.hsn_code || '',
+          asset_id: oi.asset_id || null,
+          asset_name: oi.asset_name || '',
+          contract_start_date: oi.contract_start_date || '',
+          contract_end_date: oi.contract_end_date || '',
+          visit_frequency: oi.visit_frequency || '',
+          scheduled_visits: oi.scheduled_visits || 0,
+          spares_included: Boolean(oi.spares_included),
           material_name: oi.material_name,
           material_type: oi.material_type,
           material_group_id: oi.material_group_id,
           rm_group_id: oi.rm_group_id,
           grade: oi.grade || '',
-          hsn_code: oi.hsn_code || '',
+          hsn_code: oi.hsn_code || oi.sac_code || '',
           unit: oi.unit || '',
           expense_head: oi.expense_head || '',
           max_pr_remaining: oi.remaining_qty,
@@ -314,6 +378,16 @@ export default function CreatePurchaseOrderPage() {
       toast('All open lines from this PR are already in the PO.');
       return;
     }
+    if (pr.pr_category === 'service') {
+      const amcLine = newLines.find((b) => b.contract_start_date && b.contract_end_date);
+      setHeader((prev) => ({
+        ...prev,
+        po_category: 'service',
+        contract_start_date: prev.contract_start_date || amcLine?.contract_start_date || '',
+        contract_end_date: prev.contract_end_date || amcLine?.contract_end_date || '',
+        billing_schedule: amcLine ? 'Quarterly' : prev.billing_schedule,
+      }));
+    }
     setItems((prev) => [...prev, ...newLines]);
     toast.success(`Pulled ${newLines.length} open line(s) from ${pr.pr_number}`);
   }
@@ -325,6 +399,39 @@ export default function CreatePurchaseOrderPage() {
   };
 
   const handleAddDirectLine = () => {
+    if (header.po_category === 'service') {
+      const srv = (db.services || []).find((s) => s.id === Number(directDraft.service_id));
+      if (!srv) return toast.error('Select a service from Service Master.');
+      const asset = (db.assets || []).find((a) => a.id === Number(directDraft.asset_id));
+      const gst = Number(srv.gst_percent || 18);
+      const newLine = recalcPoItem({
+        item_mode: 'service_catalog',
+        promotion_status: 'service_catalog',
+        service_id: srv.id,
+        service_type: srv.service_type || 'One-Time',
+        sac_code: srv.sac_code || '',
+        asset_id: asset?.id || null,
+        asset_name: asset ? `${asset.asset_name} [${asset.asset_code}]` : '',
+        visit_frequency: srv.visit_frequency || 'One-Time',
+        scheduled_visits: 1,
+        spares_included: Boolean(srv.spares_included),
+        expense_head: srv.expense_head || '',
+        material_name: srv.service_name,
+        material_type: `Service (${srv.service_type})`,
+        hsn_code: srv.sac_code || '',
+        unit: srv.unit_name || 'Job',
+        quantity: 1,
+        rate: Number(directDraft.rate || srv.default_rate || 0),
+        discount_percent: Number(directDraft.discount_percent || 0),
+        cgst_percent: isIntraState ? gst / 2 : 0,
+        sgst_percent: isIntraState ? gst / 2 : 0,
+        igst_percent: isIntraState ? 0 : gst,
+      });
+      setItems((prev) => [...prev, newLine]);
+      setDirectDraft((p) => ({ ...p, service_id: '', asset_id: '', quantity: '', rate: '' }));
+      return;
+    }
+
     const mat = (db.materials || []).find((m) => m.id === Number(directDraft.material_id));
     if (!mat) return toast.error('Select a material.');
     if (!Number(directDraft.quantity) || Number(directDraft.quantity) <= 0) return toast.error('Enter valid qty.');
@@ -455,11 +562,12 @@ export default function CreatePurchaseOrderPage() {
           </div>
         )}
 
-        {items.some((it) => it.item_mode === 'provisional_stock' && !it.material_id) && (
+        {(items.some((it) => it.item_mode === 'provisional_stock' && !it.material_id) ||
+          items.some((it) => it.item_mode === 'provisional_service' && !it.service_id)) && (
           <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 flex items-start gap-3 text-xs text-amber-950">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-sm">Pre-PO Material Master Gate:</strong> Unlisted material(s) must be added to SPIND Material Master before saving this Purchase Order. Click <strong>Add to Material Master</strong> on the highlighted row below to configure Material Type, Unit, Group, HSN, and GST %.
+              <strong className="text-sm">Pre-PO Master Gate:</strong> Unlisted material(s) or service(s) must be promoted to SPIND Masters before saving this Order. Click <strong>Add to Master</strong> on the highlighted row below.
             </div>
           </div>
         )}
@@ -480,8 +588,18 @@ export default function CreatePurchaseOrderPage() {
 
         {/* Vendor & PO Header */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-bold text-[#043464] text-sm uppercase tracking-wider">Vendor &amp; Order Details</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <h2 className="font-bold text-[#043464] text-sm uppercase tracking-wider">Vendor &amp; Order Details</h2>
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={header.po_category === 'service'}
+                  onChange={(e) => setHeader({ ...header, po_category: e.target.checked ? 'service' : 'goods' })}
+                />
+                <Wrench className="w-3.5 h-3.5" /> Service Order (Service PO)
+              </label>
+            </div>
             {header.state_code && (
               <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${isIntraState ? 'bg-emerald-50 text-emerald-700' : 'bg-sky-50 text-sky-700'}`}>
                 {isIntraState ? `Intra-State (CGST + SGST • Code ${header.state_code})` : `Inter-State (IGST • Code ${header.state_code})`}
@@ -532,13 +650,79 @@ export default function CreatePurchaseOrderPage() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Transport Mode</label>
               <input value={header.transportation_mode} onChange={(e) => setHeader({ ...header, transportation_mode: e.target.value })} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
             </div>
+            {header.po_category === 'service' && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-teal-800 mb-1">AMC / Contract Start</label>
+                  <input type="date" value={header.contract_start_date} onChange={(e) => setHeader({ ...header, contract_start_date: e.target.value })} className="w-full border border-teal-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-teal-800 mb-1">AMC / Contract End</label>
+                  <input type="date" value={header.contract_end_date} onChange={(e) => setHeader({ ...header, contract_end_date: e.target.value })} className="w-full border border-teal-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-teal-800 mb-1">Service Billing Schedule</label>
+                  <select value={header.billing_schedule} onChange={(e) => setHeader({ ...header, billing_schedule: e.target.value })} className="w-full border border-teal-300 rounded-lg px-3 py-2">
+                    {BILLING_SCHEDULES.map((bs) => <option key={bs} value={bs}>{bs}</option>)}
+                  </select>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         {/* Direct PO manual line adder */}
         {header.is_direct_po && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-            <h3 className="font-bold text-slate-800 text-xs uppercase mb-3">Add Material Directly to PO</h3>
+            <h3 className="font-bold text-slate-800 text-xs uppercase mb-3">
+              {header.po_category === 'service' ? 'Add Service Directly to Service PO' : 'Add Material Directly to PO'}
+            </h3>
+            {header.po_category === 'service' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-sm items-end">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Service *</label>
+                  <select
+                    value={directDraft.service_id}
+                    onChange={(e) => {
+                      const s = (db.services || []).find((x) => x.id === Number(e.target.value));
+                      setDirectDraft({
+                        ...directDraft,
+                        service_id: e.target.value,
+                        rate: s ? String(s.default_rate || 0) : '',
+                      });
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2"
+                  >
+                    <option value="">-- Choose Service --</option>
+                    {(db.services || []).filter((s) => s.active !== false).map((s) => (
+                      <option key={s.id} value={s.id}>[{s.service_code}] {s.service_name} ({s.service_type})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Asset / Machine</label>
+                  <select
+                    value={directDraft.asset_id}
+                    onChange={(e) => setDirectDraft({ ...directDraft, asset_id: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2"
+                  >
+                    <option value="">-- Optional Asset --</option>
+                    {(db.assets || []).filter((a) => a.active !== false).map((a) => (
+                      <option key={a.id} value={a.id}>[{a.asset_code}] {a.asset_name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Service Fee (₹)</label>
+                  <div className="flex gap-2">
+                    <input type="number" step="0.01" value={directDraft.rate} onChange={(e) => setDirectDraft({ ...directDraft, rate: e.target.value })} className="w-full border border-slate-300 rounded-lg px-2.5 py-2" />
+                    <button type="button" onClick={handleAddDirectLine} className="px-3 py-2 rounded-lg bg-teal-700 text-white font-semibold cursor-pointer shrink-0">
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 text-sm items-end">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Type</label>
@@ -587,6 +771,7 @@ export default function CreatePurchaseOrderPage() {
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -602,9 +787,9 @@ export default function CreatePurchaseOrderPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100 text-slate-700 uppercase">
                 <tr>
-                  <th className="px-3 py-2.5">Material &amp; Source</th>
-                  <th className="px-3 py-2.5">Qty</th>
-                  <th className="px-3 py-2.5">Rate (₹)</th>
+                  <th className="px-3 py-2.5">{header.po_category === 'service' ? 'Service & Source' : 'Material & Source'}</th>
+                  <th className="px-3 py-2.5">{header.po_category === 'service' ? 'Service Type' : 'Qty'}</th>
+                  <th className="px-3 py-2.5">{header.po_category === 'service' ? 'Service Fee (₹)' : 'Rate (₹)'}</th>
                   <th className="px-3 py-2.5">Disc %</th>
                   <th className="px-3 py-2.5 text-right">Taxable</th>
                   {isIntraState ? (
@@ -633,6 +818,11 @@ export default function CreatePurchaseOrderPage() {
                         <div className="font-semibold text-slate-800">
                           {it.material_name} {it.grade ? `(${it.grade})` : ''}
                         </div>
+                        {it.asset_name && (
+                          <div className="text-[11px] text-teal-700 font-medium">
+                            Asset: {it.asset_name} {it.service_type ? `• ${it.service_type}` : ''}
+                          </div>
+                        )}
                         {it.is_alternate_material && it.requested_material_name && (
                           <div className="text-[10px] text-amber-800 font-medium">
                             Alternate offered for PR item: {it.requested_material_name}
@@ -651,21 +841,38 @@ export default function CreatePurchaseOrderPage() {
                               <Sparkles className="w-3 h-3" /> Add to Material Master
                             </button>
                           )}
+                          {it.item_mode === 'provisional_service' && !it.service_id && (
+                            <button
+                              type="button"
+                              onClick={() => setPromoteServiceTarget(it)}
+                              className="px-2 py-0.5 rounded bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3" /> Add to Service Master
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={it.quantity}
-                            onChange={(e) => updateItemField(idx, 'quantity', e.target.value)}
-                            className="w-20 border border-slate-300 rounded px-2 py-1 font-semibold text-right"
-                          />
-                          <span className="text-slate-500">{it.unit}</span>
-                        </div>
-                        {it.max_pr_remaining && (
-                          <div className="text-[10px] text-slate-400 mt-0.5">PR Rem: {it.max_pr_remaining}</div>
+                        {header.po_category === 'service' ? (
+                          <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold">
+                            {it.service_type || 'Service'}{it.visit_frequency && it.service_type === 'AMC' ? ` • ${it.visit_frequency}` : ''}
+                          </span>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={it.quantity}
+                                onChange={(e) => updateItemField(idx, 'quantity', e.target.value)}
+                                className="w-20 border border-slate-300 rounded px-2 py-1 font-semibold text-right"
+                              />
+                              <span className="text-slate-500">{it.unit}</span>
+                            </div>
+                            {it.max_pr_remaining && (
+                              <div className="text-[10px] text-slate-400 mt-0.5">PR Rem: {it.max_pr_remaining}</div>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="px-3 py-2.5">
@@ -769,6 +976,35 @@ export default function CreatePurchaseOrderPage() {
                       cgst_percent: isIntraState ? Number(mat.gst_percent || 18) / 2 : 0,
                       sgst_percent: isIntraState ? Number(mat.gst_percent || 18) / 2 : 0,
                       igst_percent: isIntraState ? 0 : Number(mat.gst_percent || 18),
+                    })
+                  : it
+              )
+            );
+          }}
+        />
+      )}
+      {promoteServiceTarget && (
+        <PromoteServiceModal
+          provisionalService={promoteServiceTarget}
+          onClose={() => setPromoteServiceTarget(null)}
+          onSuccess={(res) => {
+            const srv = res.targetService;
+            setItems((prev) =>
+              prev.map((it) =>
+                it.provisional_code === promoteServiceTarget.provisional_code
+                  ? recalcPoItem({
+                      ...it,
+                      service_id: srv.id,
+                      service_type: srv.service_type,
+                      sac_code: srv.sac_code || '',
+                      material_name: srv.service_name,
+                      material_type: `Service (${srv.service_type})`,
+                      hsn_code: srv.sac_code || '',
+                      unit: srv.unit_name || 'Job',
+                      promotion_status: res.promoStatus,
+                      cgst_percent: isIntraState ? Number(srv.gst_percent || 18) / 2 : 0,
+                      sgst_percent: isIntraState ? Number(srv.gst_percent || 18) / 2 : 0,
+                      igst_percent: isIntraState ? 0 : Number(srv.gst_percent || 18),
                     })
                   : it
               )

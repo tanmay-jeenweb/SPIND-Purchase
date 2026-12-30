@@ -5,6 +5,7 @@ import { ErpProvider } from './context/ErpContext';
 import Dashboard from './pages/Dashboard';
 import MaterialMasterPage from './pages/masters/MaterialMasterPage';
 import RawMaterialMasterPage from './pages/masters/RawMaterialMasterPage';
+import ServiceMasterPage from './pages/masters/ServiceMasterPage';
 import ProvisionalQueuePage from './pages/masters/ProvisionalQueuePage';
 import ClassificationsPage from './pages/masters/ClassificationsPage';
 import VendorMasterPage from './pages/masters/VendorMasterPage';
@@ -39,6 +40,7 @@ export default function App() {
           {/* Masters */}
           <Route path="/masters/materials" element={<MaterialMasterPage />} />
           <Route path="/masters/raw-materials" element={<RawMaterialMasterPage />} />
+          <Route path="/masters/services" element={<ServiceMasterPage />} />
           <Route path="/masters/provisional-queue" element={<ProvisionalQueuePage />} />
           <Route path="/masters/classifications" element={<ClassificationsPage />} />
           <Route path="/masters/vendors" element={<VendorMasterPage />} />
