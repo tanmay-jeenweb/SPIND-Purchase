@@ -184,6 +184,8 @@ export function savePO(headerData, itemsData, editId = null, mode = 'normal') {
         pr_number: raw.pr_number || '',
         pr_item_id: raw.pr_item_id ? Number(raw.pr_item_id) : null,
         item_mode: raw.item_mode || 'catalog',
+        is_alternate_material: Boolean(raw.is_alternate_material),
+        requested_material_name: raw.requested_material_name || '',
         provisional_code: raw.provisional_code || '',
         promotion_status: raw.promotion_status || (raw.item_mode === 'provisional_stock' ? 'pending_promotion' : raw.item_mode === 'non_stock_expense' ? 'non_stock' : 'catalog'),
         material_id: raw.material_id ? Number(raw.material_id) : null,

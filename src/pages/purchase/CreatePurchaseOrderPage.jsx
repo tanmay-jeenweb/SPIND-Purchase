@@ -11,6 +11,67 @@ import { getAllRfqs, getRfqById } from '../../services/repositories/rfqRepo';
 import { getPOById, recalcPoItem, savePO } from '../../services/repositories/poRepo';
 import { formatCurrency } from '../../utils/formatters';
 
+function buildPoItemsFromRfq(rfq, winner, intra) {
+  return (rfq.lines || []).map((ln, idx) => {
+    const lq = (winner.line_quotes || [])[idx] || {};
+    const gst = Number(lq.gst_percent || ln.gst_percent || 18);
+    const isAlt = Boolean(lq.is_alternate);
+    if (isAlt) {
+      const hasMaster = Boolean(lq.alt_material_id);
+      return recalcPoItem({
+        pr_id: rfq.pr_id,
+        pr_number: rfq.pr_number,
+        pr_item_id: ln.pr_item_id,
+        is_alternate_material: true,
+        requested_material_name: ln.material_name,
+        item_mode: hasMaster ? 'catalog' : 'provisional_stock',
+        provisional_code: lq.alt_provisional_code || '',
+        promotion_status: hasMaster ? (lq.alt_promotion_status || 'catalog') : 'pending_promotion',
+        material_id: lq.alt_material_id || null,
+        material_name: lq.alt_material_name || ln.material_name,
+        material_type: lq.alt_material_type || '',
+        grade: lq.alt_grade || '',
+        hsn_code: lq.alt_hsn_code || '',
+        unit: lq.alt_unit || ln.unit || '',
+        quantity: ln.qty,
+        rate: lq.rate || ln.estimated_rate || 0,
+        discount_percent: lq.discount_percent || 0,
+        cgst_percent: intra ? gst / 2 : 0,
+        sgst_percent: intra ? gst / 2 : 0,
+        igst_percent: intra ? 0 : gst,
+      });
+    }
+    return recalcPoItem({
+      pr_id: rfq.pr_id,
+      pr_number: rfq.pr_number,
+      pr_item_id: ln.pr_item_id,
+      item_mode: ln.item_mode,
+      provisional_code: ln.provisional_code || '',
+      promotion_status:
+        ln.promotion_status ||
+        (ln.item_mode === 'provisional_stock'
+          ? ln.material_id
+            ? 'promoted'
+            : 'pending_promotion'
+          : ln.item_mode === 'non_stock_expense'
+            ? 'non_stock'
+            : 'catalog'),
+      material_id: ln.material_id,
+      material_name: ln.material_name,
+      material_type: ln.material_type,
+      grade: ln.grade || '',
+      hsn_code: ln.hsn_code || '',
+      unit: ln.unit || '',
+      quantity: ln.qty,
+      rate: lq.rate || ln.estimated_rate || 0,
+      discount_percent: lq.discount_percent || 0,
+      cgst_percent: intra ? gst / 2 : 0,
+      sgst_percent: intra ? gst / 2 : 0,
+      igst_percent: intra ? 0 : gst,
+    });
+  });
+}
+
 function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, convertiblePrs }) {
   const defaultHeader = {
     vendor_id: '',
@@ -67,30 +128,7 @@ function buildInitialPoState({ id, prIdParam, rfqIdParam, db, orgStateCode, conv
       if (winner) {
         const v = (db.vendors || []).find((x) => x.id === winner.vendor_id);
         const intra = v?.state_code === orgStateCode;
-        const built = rfq.lines.map((ln, idx) => {
-          const lq = winner.line_quotes[idx] || {};
-          const gst = Number(lq.gst_percent || ln.gst_percent || 18);
-          return recalcPoItem({
-            pr_id: rfq.pr_id,
-            pr_number: rfq.pr_number,
-            pr_item_id: ln.pr_item_id,
-            item_mode: ln.item_mode,
-            provisional_code: ln.provisional_code || '',
-            promotion_status: ln.item_mode === 'provisional_stock' ? 'pending_promotion' : ln.item_mode === 'non_stock_expense' ? 'non_stock' : 'catalog',
-            material_id: ln.material_id,
-            material_name: ln.material_name,
-            material_type: ln.material_type,
-            grade: ln.grade || '',
-            hsn_code: ln.hsn_code || '',
-            unit: ln.unit || '',
-            quantity: ln.qty,
-            rate: lq.rate || ln.estimated_rate || 0,
-            discount_percent: lq.discount_percent || 0,
-            cgst_percent: intra ? gst / 2 : 0,
-            sgst_percent: intra ? gst / 2 : 0,
-            igst_percent: intra ? 0 : gst,
-          });
-        });
+        const built = buildPoItemsFromRfq(rfq, winner, intra);
         return {
           header: {
             ...defaultHeader,
@@ -232,30 +270,7 @@ export default function CreatePurchaseOrderPage() {
       payment_terms: winner.payment_terms || v?.payment_terms || 'Net 30 Days',
       rfq_id: rfq.id,
     }));
-    const built = rfq.lines.map((ln, idx) => {
-      const lq = winner.line_quotes[idx] || {};
-      const gst = Number(lq.gst_percent || ln.gst_percent || 18);
-      return recalcPoItem({
-        pr_id: rfq.pr_id,
-        pr_number: rfq.pr_number,
-        pr_item_id: ln.pr_item_id,
-        item_mode: ln.item_mode,
-        provisional_code: ln.provisional_code || '',
-        promotion_status: ln.promotion_status || (ln.item_mode === 'provisional_stock' ? (ln.material_id ? 'promoted' : 'pending_promotion') : ln.item_mode === 'non_stock_expense' ? 'non_stock' : 'catalog'),
-        material_id: ln.material_id,
-        material_name: ln.material_name,
-        material_type: ln.material_type,
-        grade: ln.grade || '',
-        hsn_code: ln.hsn_code || '',
-        unit: ln.unit || '',
-        quantity: ln.qty,
-        rate: lq.rate || ln.estimated_rate || 0,
-        discount_percent: lq.discount_percent || 0,
-        cgst_percent: intra ? gst / 2 : 0,
-        sgst_percent: intra ? gst / 2 : 0,
-        igst_percent: intra ? 0 : gst,
-      });
-    });
+    const built = buildPoItemsFromRfq(rfq, winner, intra);
     setItems(built);
     toast.success(`Loaded awarded quotation ${rfq.rfq_number} (${winner.vendor_name})`);
   }
@@ -618,6 +633,11 @@ export default function CreatePurchaseOrderPage() {
                         <div className="font-semibold text-slate-800">
                           {it.material_name} {it.grade ? `(${it.grade})` : ''}
                         </div>
+                        {it.is_alternate_material && it.requested_material_name && (
+                          <div className="text-[10px] text-amber-800 font-medium">
+                            Alternate offered for PR item: {it.requested_material_name}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           {it.pr_number && <span className="font-mono text-[10px] text-slate-500">PR: {it.pr_number}</span>}
                           <StatusBadge status={it.promotion_status} />

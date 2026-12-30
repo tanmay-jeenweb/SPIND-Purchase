@@ -1,10 +1,16 @@
 import { useState } from 'react';
-import { Plus, Edit3, Trash2, X } from 'lucide-react';
+import { Plus, Edit3, Trash2, X, Sparkles, Trophy } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import DataTable from '../../components/DataTable';
+import PromoteVendorModal from '../../components/PromoteVendorModal';
 import { useErp } from '../../context/ErpContext';
-import { saveVendor, deleteVendor } from '../../services/repositories/masterRepo';
+import {
+  saveVendor,
+  deleteVendor,
+  getPendingUnlistedVendorsQueue,
+  suggestNextVendorCode,
+} from '../../services/repositories/masterRepo';
 
 const EMPTY = {
   vendor_code: '',
@@ -30,10 +36,15 @@ export default function VendorMasterPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState(null);
   const [form, setForm] = useState(EMPTY);
+  const [promoteTarget, setPromoteTarget] = useState(null);
+
+  const pendingUnlistedVendors = getPendingUnlistedVendorsQueue().filter(
+    (u) => u.vendor_promotion_status === 'pending_master'
+  );
 
   const openCreate = () => {
     setEditId(null);
-    const nextCode = `VND-${String((db.vendors?.length || 0) + 1).padStart(3, '0')}`;
+    const nextCode = suggestNextVendorCode();
     setForm({ ...EMPTY, vendor_code: nextCode });
     setModalOpen(true);
   };
@@ -153,6 +164,49 @@ export default function VendorMasterPage() {
         </button>
       }
     >
+      {pendingUnlistedVendors.length > 0 && (
+        <div className="mb-6 bg-amber-50/80 border border-amber-300 rounded-xl overflow-hidden shadow-xs">
+          <div className="px-5 py-3 bg-amber-100/70 border-b border-amber-200 flex items-center justify-between">
+            <div className="font-bold text-amber-950 text-sm flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-700" />
+              Unlisted RFQ Vendors Awaiting Vendor Master Entry ({pendingUnlistedVendors.length})
+            </div>
+            <span className="text-xs text-amber-800">
+              Submitted via RFQ &quot;Others&quot; — Register to unlock RFQ Award
+            </span>
+          </div>
+          <div className="divide-y divide-amber-200/70">
+            {pendingUnlistedVendors.map((uv) => (
+              <div key={uv.provisional_vendor_code} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-amber-200 text-amber-950">
+                      {uv.provisional_vendor_code}
+                    </span>
+                    <span className="font-bold text-slate-800">{uv.vendor_name}</span>
+                    {uv.is_l1_anywhere && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1">
+                        <Trophy className="w-3 h-3" /> Currently L1
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    Contact: {uv.contact_name || '—'} • {uv.contact_phone || uv.contact_email || '—'} • RFQ: <strong className="font-mono text-[#043464]">{uv.rfq_numbers.join(', ')}</strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPromoteTarget(uv)}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#043464] hover:bg-[#03274b] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Register / Map in Master
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <DataTable columns={columns} data={db.vendors || []} searchPlaceholder="Search vendor code, name, GSTIN, state..." />
 
       {modalOpen && (
@@ -221,6 +275,12 @@ export default function VendorMasterPage() {
             </form>
           </div>
         </div>
+      )}
+      {promoteTarget && (
+        <PromoteVendorModal
+          unlistedVendor={promoteTarget}
+          onClose={() => setPromoteTarget(null)}
+        />
       )}
     </Layout>
   );

@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { X, Sparkles, Link2, AlertTriangle } from 'lucide-react';
+import { X, Sparkles, Link2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useErp } from '../context/ErpContext';
 import {
   promoteProvisionalLine,
   suggestNextMaterialCode,
-  findSimilarMaterials,
 } from '../services/repositories/masterRepo';
 
 export default function PromoteMaterialModal({ provisionalItem, onClose, onSuccess }) {
@@ -42,7 +41,6 @@ export default function PromoteMaterialModal({ provisionalItem, onClose, onSucce
   const [existingGrade, setExistingGrade] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const similar = findSimilarMaterials(form.material_name);
   const selectedExistingMat = (db.materials || []).find((m) => m.id === Number(existingMaterialId));
   const existingRmGrades = (db.raw_materials || []).filter(
     (r) => r.material_id === Number(existingMaterialId)
@@ -135,30 +133,6 @@ export default function PromoteMaterialModal({ provisionalItem, onClose, onSucce
               </p>
             </button>
           </div>
-
-          {similar.length > 0 && mode === 'new' && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              <div className="font-bold flex items-center gap-1.5 mb-1">
-                <AlertTriangle className="w-4 h-4 text-amber-600" />
-                Possible Similar Materials Already in Masters:
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {similar.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setMode('map_existing');
-                      setExistingMaterialId(String(m.id));
-                    }}
-                    className="px-2 py-1 rounded bg-white border border-amber-300 hover:bg-amber-100 font-medium cursor-pointer"
-                  >
-                    {m.material_code} — {m.material_name} (Map?)
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {mode === 'new' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -248,8 +248,39 @@ export function deleteVendor(id) {
     const numId = Number(id);
     const hasPo = (db.purchase_orders || []).some((po) => po.vendor_id === numId);
     if (hasPo) throw new Error('Cannot delete vendor with existing Purchase Orders.');
+    const hasRfq = (db.rfqs || []).some((r) => (r.quotes || []).some((q) => q.vendor_id === numId));
+    if (hasRfq) throw new Error('Cannot delete vendor linked to existing RFQs.');
     db.vendors = db.vendors.filter((v) => v.id !== numId);
   });
+}
+
+export function suggestNextVendorCode() {
+  const db = loadDb();
+  const nums = (db.vendors || [])
+    .map((v) => {
+      const m = String(v.vendor_code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter((n) => n > 0);
+  const next = nums.length > 0 ? Math.max(...nums) + 1 : (db.vendors?.length || 0) + 1;
+  return `VND-${String(next).padStart(3, '0')}`;
+}
+
+export function findSimilarVendors(nameQuery, phoneQuery = '') {
+  const q = (nameQuery || '').trim().toLowerCase();
+  const ph = (phoneQuery || '').trim().replace(/\s+/g, '');
+  if (q.length < 3 && ph.length < 5) return [];
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 3);
+  const db = loadDb();
+  return (db.vendors || [])
+    .filter((v) => {
+      const hay = `${v.vendor_code} ${v.vendor_name} ${v.gst_no || ''}`.toLowerCase();
+      const vPhone = String(v.contact_phone || '').replace(/\s+/g, '');
+      const nameMatch = tokens.length > 0 && tokens.some((t) => hay.includes(t));
+      const phoneMatch = ph.length >= 5 && vPhone.includes(ph);
+      return nameMatch || phoneMatch;
+    })
+    .slice(0, 5);
 }
 
 export function findSimilarMaterials(nameQuery) {
@@ -366,7 +397,7 @@ export function promoteProvisionalLine({
       });
     });
 
-    // Retroactively backfill all RFQ lines sharing this provisional_code
+    // Retroactively backfill all RFQ lines & vendor alternate quote lines sharing this provisional_code
     (db.rfqs || []).forEach((rfq) => {
       (rfq.lines || []).forEach((ln) => {
         if (ln.provisional_code === provisionalCode) {
@@ -379,6 +410,21 @@ export function promoteProvisionalLine({
           ln.grade = finalGrade || ln.grade;
           ln.promotion_status = promoStatus;
         }
+      });
+      (rfq.quotes || []).forEach((q) => {
+        (q.line_quotes || []).forEach((lq) => {
+          if (lq.alt_provisional_code === provisionalCode) {
+            lq.alt_source_mode = 'catalog';
+            lq.alt_material_id = targetMaterial.id;
+            lq.alt_material_code = targetMaterial.material_code;
+            lq.alt_material_name = targetMaterial.material_name;
+            lq.alt_material_type = targetMaterial.material_type;
+            lq.alt_hsn_code = targetMaterial.hsn_code || lq.alt_hsn_code;
+            lq.alt_unit = targetMaterial.unit_name || lq.alt_unit;
+            lq.alt_grade = finalGrade || lq.alt_grade;
+            lq.alt_promotion_status = promoStatus;
+          }
+        });
       });
     });
 
@@ -445,6 +491,37 @@ export function getProvisionalQueue() {
     });
   });
 
+  (db.rfqs || []).forEach((rfq) => {
+    (rfq.quotes || []).forEach((q) => {
+      (q.line_quotes || []).forEach((lq) => {
+        if (lq.is_alternate && lq.alt_provisional_code) {
+          if (!map.has(lq.alt_provisional_code)) {
+            map.set(lq.alt_provisional_code, {
+              provisional_code: lq.alt_provisional_code,
+              material_name: lq.alt_material_name,
+              material_type: lq.alt_material_type || '',
+              material_group_id: null,
+              rm_group_id: null,
+              grade: lq.alt_grade || '',
+              hsn_code: lq.alt_hsn_code || '',
+              unit: lq.alt_unit || '',
+              gst_percent: String(lq.gst_percent || '18'),
+              minimum_quantity: 0,
+              specs: lq.alt_specs || `RFQ ${rfq.rfq_number} alternate by ${q.vendor_name}`,
+              promotion_status: lq.alt_promotion_status || (lq.alt_material_id ? 'promoted' : 'pending_promotion'),
+              promoted_material_id: lq.alt_material_id || null,
+              pr_numbers: [],
+              po_numbers: [],
+            });
+          }
+          const entry = map.get(lq.alt_provisional_code);
+          const ref = `${rfq.rfq_number} (${rfq.pr_number})`;
+          if (!entry.pr_numbers.includes(ref)) entry.pr_numbers.push(ref);
+        }
+      });
+    });
+  });
+
   (db.purchase_orders || []).forEach((po) => {
     po.items.forEach((it) => {
       if (it.provisional_code && map.has(it.provisional_code)) {
@@ -455,4 +532,161 @@ export function getProvisionalQueue() {
   });
 
   return Array.from(map.values());
+}
+
+/**
+ * Collects unlisted "Others" vendors added in RFQ & Quotation Comparison
+ * that are awaiting official Vendor Master entry (or have been promoted/mapped).
+ */
+export function getPendingUnlistedVendorsQueue() {
+  const db = loadDb();
+  const map = new Map();
+
+  (db.rfqs || []).forEach((rfq) => {
+    // Determine current L1 quote on this RFQ
+    let bestQuoteId = null;
+    let bestAmt = Infinity;
+    (rfq.quotes || []).forEach((q) => {
+      const linesSum = (rfq.lines || []).reduce((sum, ln, li) => {
+        const lq = (q.line_quotes || [])[li] || {};
+        const base = Number(ln.qty || 0) * Number(lq.rate || 0);
+        const taxable = base - (base * Number(lq.discount_percent || 0)) / 100;
+        const tax = (taxable * Number(lq.gst_percent || 0)) / 100;
+        return sum + taxable + tax;
+      }, 0);
+      const tot = +(linesSum + Number(q.freight || 0)).toFixed(2);
+      if (tot > 0 && tot < bestAmt) {
+        bestAmt = tot;
+        bestQuoteId = q.id;
+      }
+    });
+
+    (rfq.quotes || []).forEach((q) => {
+      if (q.vendor_mode === 'unlisted_other' && q.provisional_vendor_code) {
+        if (!map.has(q.provisional_vendor_code)) {
+          map.set(q.provisional_vendor_code, {
+            provisional_vendor_code: q.provisional_vendor_code,
+            vendor_name: q.vendor_name,
+            contact_name: q.contact_name || '',
+            contact_phone: q.contact_phone || '',
+            contact_email: q.contact_email || '',
+            state: q.state || 'Gujarat',
+            vendor_promotion_status: q.vendor_promotion_status || 'pending_master',
+            promoted_vendor_id: q.promoted_vendor_id || q.vendor_id || null,
+            rfq_numbers: [],
+            is_l1_anywhere: false,
+          });
+        }
+        const entry = map.get(q.provisional_vendor_code);
+        if (!entry.rfq_numbers.includes(rfq.rfq_number)) {
+          entry.rfq_numbers.push(rfq.rfq_number);
+        }
+        if (bestQuoteId === q.id) {
+          entry.is_l1_anywhere = true;
+        }
+      }
+    });
+  });
+
+  return Array.from(map.values());
+}
+
+/**
+ * Promotes an unlisted RFQ vendor (UVND-XXXX) into an official Vendor Master record
+ * (or maps to an existing Vendor Master, or disqualifies on KYC failure),
+ * and retroactively backfills all linked RFQs so "Award Vendor" unlocks.
+ */
+export function promoteUnlistedVendor({
+  provisionalVendorCode,
+  mode, // 'new' | 'map_existing' | 'disqualify'
+  newVendorPayload,
+  existingVendorId,
+  actorName = 'Master Data Admin',
+}) {
+  if (!provisionalVendorCode) throw new Error('Provisional vendor code is required.');
+
+  return updateDb((db) => {
+    const now = new Date().toISOString();
+
+    if (mode === 'disqualify') {
+      (db.rfqs || []).forEach((rfq) => {
+        (rfq.quotes || []).forEach((q) => {
+          if (q.provisional_vendor_code === provisionalVendorCode) {
+            q.vendor_promotion_status = 'disqualified';
+            q.is_awarded = false;
+            q.promoted_at = now;
+            q.promoted_by = actorName;
+          }
+        });
+      });
+      logActivity(db, actorName, 'Vendor KYC', `Disqualified unlisted vendor ${provisionalVendorCode}`);
+      return { targetVendor: null, promoStatus: 'disqualified' };
+    }
+
+    let targetVendor = null;
+    if (mode === 'new') {
+      const vendorName = (newVendorPayload?.vendor_name || '').trim();
+      const vendorCode = (newVendorPayload?.vendor_code || '').trim().toUpperCase();
+      if (!vendorName || !vendorCode) throw new Error('Vendor Code and Vendor Name are required.');
+
+      const dup = (db.vendors || []).find(
+        (v) => v.vendor_code.toLowerCase() === vendorCode.toLowerCase()
+      );
+      if (dup) throw new Error(`Vendor code "${vendorCode}" already exists.`);
+
+      targetVendor = {
+        id: nextId(db.vendors),
+        vendor_code: vendorCode,
+        vendor_name: vendorName,
+        contact_name: (newVendorPayload.contact_name || '').trim(),
+        contact_phone: (newVendorPayload.contact_phone || '').trim(),
+        contact_email: (newVendorPayload.contact_email || '').trim(),
+        gst_no: (newVendorPayload.gst_no || '').trim().toUpperCase(),
+        pan_no: (newVendorPayload.pan_no || '').trim().toUpperCase(),
+        state: (newVendorPayload.state || '').trim(),
+        state_code: (newVendorPayload.state_code || '').trim(),
+        address: (newVendorPayload.address || '').trim(),
+        currency: newVendorPayload.currency || 'INR',
+        payment_terms: newVendorPayload.payment_terms || 'Net 30 Days',
+        lead_time_days: Number(newVendorPayload.lead_time_days) || 5,
+        vendor_status: newVendorPayload.vendor_status || 'Approved',
+        bank_name: (newVendorPayload.bank_name || '').trim(),
+        bank_account_number: (newVendorPayload.bank_account_number || '').trim(),
+        bank_ifsc: (newVendorPayload.bank_ifsc || '').trim().toUpperCase(),
+        active: true,
+      };
+      db.vendors.unshift(targetVendor);
+    } else if (mode === 'map_existing') {
+      targetVendor = (db.vendors || []).find((v) => v.id === Number(existingVendorId));
+      if (!targetVendor) throw new Error('Selected existing vendor not found.');
+    } else {
+      throw new Error('Invalid vendor promotion mode.');
+    }
+
+    const promoStatus = mode === 'new' ? 'promoted' : 'mapped_existing';
+
+    (db.rfqs || []).forEach((rfq) => {
+      (rfq.quotes || []).forEach((q) => {
+        if (q.provisional_vendor_code === provisionalVendorCode) {
+          q.vendor_id = targetVendor.id;
+          q.vendor_name = targetVendor.vendor_name;
+          q.delivery_days = targetVendor.lead_time_days || q.delivery_days;
+          q.payment_terms = targetVendor.payment_terms || q.payment_terms;
+          q.vendor_promotion_status = promoStatus;
+          q.promoted_vendor_id = targetVendor.id;
+          q.promoted_at = now;
+          q.promoted_by = actorName;
+        }
+      });
+    });
+
+    logActivity(
+      db,
+      actorName,
+      'Vendor Master Promotion',
+      `${provisionalVendorCode} ${mode === 'new' ? 'registered as' : 'mapped to'} ${targetVendor.vendor_code} (${targetVendor.vendor_name})`
+    );
+
+    return { targetVendor, promoStatus };
+  });
 }

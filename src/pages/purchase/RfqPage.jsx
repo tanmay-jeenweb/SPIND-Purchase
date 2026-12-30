@@ -10,18 +10,24 @@ import {
   AlertTriangle,
   ClipboardList,
   ArrowRight,
+  Lock,
+  UserPlus,
+  X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import StatusBadge from '../../components/StatusBadge';
 import PromoteMaterialModal from '../../components/PromoteMaterialModal';
+import PromoteVendorModal from '../../components/PromoteVendorModal';
 import { useErp } from '../../context/ErpContext';
 import { getConvertiblePRs } from '../../services/repositories/prRepo';
+import { findSimilarVendors } from '../../services/repositories/masterRepo';
 import {
   getAllRfqs,
   createRfqFromPr,
   updateRfqQuotes,
   awardRfqVendor,
+  addUnlistedVendorToRfq,
 } from '../../services/repositories/rfqRepo';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 
@@ -29,18 +35,39 @@ export default function RfqPage() {
   const [searchParams] = useSearchParams();
   const initialPrId = searchParams.get('prId') || '';
   const navigate = useNavigate();
-  const { db } = useErp();
+  const { db, currentRoleId } = useErp();
 
   const convertiblePrs = getConvertiblePRs();
   const rfqs = getAllRfqs();
+  const approvedVendors = (db.vendors || []).filter(
+    (v) => v.active !== false && v.vendor_status !== 'Not Approved'
+  );
 
   const [selectedPrId, setSelectedPrId] = useState(
     initialPrId || (convertiblePrs[0]?.id ? String(convertiblePrs[0].id) : '')
   );
   const [selectedVendorIds, setSelectedVendorIds] = useState([]);
+  const [othersEnabled, setOthersEnabled] = useState(false);
+  const [unlistedVendors, setUnlistedVendors] = useState([]);
+  const [othersDraft, setOthersDraft] = useState({
+    vendor_name: '',
+    contact_name: '',
+    contact_phone: '',
+    contact_email: '',
+    state: 'Gujarat',
+  });
   const [dueDate, setDueDate] = useState('');
   const [remarks, setRemarks] = useState('');
   const [promoteLine, setPromoteLine] = useState(null);
+  const [promoteVendorTarget, setPromoteVendorTarget] = useState(null);
+  const [lateBidderOpen, setLateBidderOpen] = useState(false);
+  const [lateBidderDraft, setLateBidderDraft] = useState({
+    vendor_name: '',
+    contact_name: '',
+    contact_phone: '',
+    contact_email: '',
+    state: 'Gujarat',
+  });
 
   const [activeRfqId, setActiveRfqId] = useState(rfqs[0]?.id || null);
   const activeRfq = rfqs.find((r) => r.id === activeRfqId) || rfqs[0] || null;
@@ -61,12 +88,38 @@ export default function RfqPage() {
     );
   };
 
+  const similarForOthers = othersEnabled
+    ? findSimilarVendors(othersDraft.vendor_name, othersDraft.contact_phone)
+    : [];
+
+  const handleAddUnlistedToDraft = () => {
+    if (!othersDraft.vendor_name.trim()) {
+      toast.error('Enter the unlisted Vendor Name.');
+      return;
+    }
+    if (!othersDraft.contact_phone.trim() && !othersDraft.contact_email.trim()) {
+      toast.error('Enter Contact Phone or Email for the unlisted vendor.');
+      return;
+    }
+    setUnlistedVendors((prev) => [...prev, { ...othersDraft, _tmpId: Date.now() + Math.random() }]);
+    setOthersDraft({ vendor_name: '', contact_name: '', contact_phone: '', contact_email: '', state: 'Gujarat' });
+  };
+
   const handleFloatRfq = (e) => {
     e.preventDefault();
     try {
+      const finalUnlisted = [...unlistedVendors];
+      if (
+        othersEnabled &&
+        othersDraft.vendor_name.trim() &&
+        (othersDraft.contact_phone.trim() || othersDraft.contact_email.trim())
+      ) {
+        finalUnlisted.push({ ...othersDraft });
+      }
       const created = createRfqFromPr({
         prId: selectedPrId,
         vendorIds: selectedVendorIds,
+        unlistedVendors: finalUnlisted,
         dueDate,
         remarks,
       });
@@ -74,6 +127,9 @@ export default function RfqPage() {
       setActiveRfqId(created.id);
       setQuotesDraft(structuredClone(created.quotes || []));
       setSelectedVendorIds([]);
+      setUnlistedVendors([]);
+      setOthersEnabled(false);
+      setOthersDraft({ vendor_name: '', contact_name: '', contact_phone: '', contact_email: '', state: 'Gujarat' });
       setRemarks('');
     } catch (err) {
       toast.error(err.message);
@@ -84,6 +140,17 @@ export default function RfqPage() {
     setQuotesDraft((prev) => {
       const next = structuredClone(prev);
       next[vendorIdx].line_quotes[lineIdx][field] = Number(val) || 0;
+      return next;
+    });
+  };
+
+  const patchQuoteLine = (vendorIdx, lineIdx, patch) => {
+    setQuotesDraft((prev) => {
+      const next = structuredClone(prev);
+      next[vendorIdx].line_quotes[lineIdx] = {
+        ...next[vendorIdx].line_quotes[lineIdx],
+        ...patch,
+      };
       return next;
     });
   };
@@ -100,7 +167,7 @@ export default function RfqPage() {
     return +(linesSum + Number(quote.freight || 0)).toFixed(2);
   };
 
-  const l1VendorId = (() => {
+  const l1QuoteId = (() => {
     if (!quotesDraft.length) return null;
     let best = null;
     let bestAmt = Infinity;
@@ -108,11 +175,25 @@ export default function RfqPage() {
       const tot = calcQuoteGrandTotal(q);
       if (tot > 0 && tot < bestAmt) {
         bestAmt = tot;
-        best = q.vendor_id;
+        best = q.id;
       }
     });
     return best;
   })();
+
+  const handleAddLateUnlistedBidder = (e) => {
+    e.preventDefault();
+    if (!activeRfq) return;
+    try {
+      const res = addUnlistedVendorToRfq(activeRfq.id, lateBidderDraft);
+      setQuotesDraft((prev) => [...prev, structuredClone(res.newQuote)]);
+      setLateBidderDraft({ vendor_name: '', contact_name: '', contact_phone: '', contact_email: '', state: 'Gujarat' });
+      setLateBidderOpen(false);
+      toast.success(`Added ${res.newQuote.provisional_vendor_code} (${res.newQuote.vendor_name}) to ${activeRfq.rfq_number}`);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
 
   return (
     <Layout
@@ -175,8 +256,8 @@ export default function RfqPage() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Select Vendors (min 2) *
               </label>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-200 rounded-lg p-2.5 bg-slate-50">
-                {(db.vendors || []).map((v) => (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto border border-slate-200 rounded-lg p-2.5 bg-slate-50">
+                {approvedVendors.map((v) => (
                   <label key={v.id} className="flex items-center gap-2 text-xs cursor-pointer">
                     <input
                       type="checkbox"
@@ -187,7 +268,111 @@ export default function RfqPage() {
                     <span className="text-slate-400">({v.state})</span>
                   </label>
                 ))}
+                <label className="flex items-center gap-2 text-xs cursor-pointer pt-1.5 mt-1.5 border-t border-slate-200 text-amber-900 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={othersEnabled}
+                    onChange={(e) => setOthersEnabled(e.target.checked)}
+                  />
+                  <span>Others (Unlisted Interested Vendor)</span>
+                </label>
               </div>
+
+              {othersEnabled && (
+                <div className="mt-2.5 p-3 rounded-lg bg-amber-50/80 border border-amber-200 space-y-2 text-xs">
+                  <div className="font-bold text-amber-900">
+                    Add Unlisted Vendor (Minimal Quote Details)
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Only basic contact details are needed to float &amp; compare quotes. Official Vendor Master entry is required before awarding.
+                  </p>
+                  <input
+                    value={othersDraft.vendor_name}
+                    onChange={(e) => setOthersDraft({ ...othersDraft, vendor_name: e.target.value })}
+                    placeholder="Vendor / Company Name *"
+                    className="w-full border border-amber-300 bg-white rounded px-2.5 py-1.5"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={othersDraft.contact_name}
+                      onChange={(e) => setOthersDraft({ ...othersDraft, contact_name: e.target.value })}
+                      placeholder="Contact Person"
+                      className="w-full border border-amber-300 bg-white rounded px-2.5 py-1.5"
+                    />
+                    <input
+                      value={othersDraft.contact_phone}
+                      onChange={(e) => setOthersDraft({ ...othersDraft, contact_phone: e.target.value })}
+                      placeholder="Phone / Mobile *"
+                      className="w-full border border-amber-300 bg-white rounded px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={othersDraft.contact_email}
+                      onChange={(e) => setOthersDraft({ ...othersDraft, contact_email: e.target.value })}
+                      placeholder="Email (optional)"
+                      className="w-full border border-amber-300 bg-white rounded px-2.5 py-1.5"
+                    />
+                    <input
+                      value={othersDraft.state}
+                      onChange={(e) => setOthersDraft({ ...othersDraft, state: e.target.value })}
+                      placeholder="State (e.g. Gujarat)"
+                      className="w-full border border-amber-300 bg-white rounded px-2.5 py-1.5"
+                    />
+                  </div>
+
+                  {similarForOthers.length > 0 && (
+                    <div className="p-2 rounded bg-white border border-amber-300 text-[11px] text-amber-950 space-y-1">
+                      <div className="font-bold">Already in Vendor Master? Click to select:</div>
+                      <div className="flex flex-wrap gap-1">
+                        {similarForOthers.map((sv) => (
+                          <button
+                            key={sv.id}
+                            type="button"
+                            onClick={() => {
+                              if (!selectedVendorIds.includes(sv.id)) {
+                                setSelectedVendorIds((p) => [...p, sv.id]);
+                              }
+                              setOthersDraft({ vendor_name: '', contact_name: '', contact_phone: '', contact_email: '', state: 'Gujarat' });
+                              toast.success(`Selected existing vendor ${sv.vendor_code}`);
+                            }}
+                            className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 font-semibold cursor-pointer"
+                          >
+                            {sv.vendor_code} — {sv.vendor_name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleAddUnlistedToDraft}
+                    className="w-full py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+                  >
+                    + Queue Unlisted Vendor ({unlistedVendors.length} queued)
+                  </button>
+
+                  {unlistedVendors.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {unlistedVendors.map((uv, i) => (
+                        <div key={uv._tmpId || i} className="flex items-center justify-between bg-white px-2 py-1 rounded border border-amber-200">
+                          <span className="truncate font-medium text-slate-800">
+                            {uv.vendor_name} ({uv.contact_phone || uv.contact_email})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setUnlistedVendors((p) => p.filter((_, idx) => idx !== i))}
+                            className="text-rose-500 hover:text-rose-700 cursor-pointer ml-2"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -317,12 +502,26 @@ export default function RfqPage() {
                   <div className="text-xs text-indigo-200">Quote Comparison Matrix • Source {activeRfq.pr_number}</div>
                   <h3 className="font-bold text-base">{activeRfq.rfq_number}</h3>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={activeRfq.status} />
+                  {['open', 'compared'].includes(activeRfq.status) && (
+                    <button
+                      type="button"
+                      onClick={() => setLateBidderOpen((v) => !v)}
+                      className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" /> + Add Unlisted Bidder
+                    </button>
+                  )}
                   {activeRfq.status === 'awarded' && (() => {
-                    const hasUnpromoted = activeRfq.lines.some(
-                      (l) => l.item_mode === 'provisional_stock' && !l.material_id
-                    );
+                    const winner = activeRfq.quotes.find((q) => q.is_awarded);
+                    const hasUnpromoted = activeRfq.lines.some((l, idx) => {
+                      const lq = winner?.line_quotes?.[idx];
+                      if (lq?.is_alternate) {
+                        return !lq.alt_material_id;
+                      }
+                      return l.item_mode === 'provisional_stock' && !l.material_id;
+                    });
                     return (
                       <button
                         type="button"
@@ -338,11 +537,70 @@ export default function RfqPage() {
                 </div>
               </div>
 
-              {activeRfq.lines.some((l) => l.item_mode === 'provisional_stock' && !l.material_id) && (
+              {lateBidderOpen && (
+                <form onSubmit={handleAddLateUnlistedBidder} className="mx-5 mt-4 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs space-y-2">
+                  <div className="flex items-center justify-between font-bold text-[#043464]">
+                    <span>Add Late-Interested Unlisted Vendor to {activeRfq.rfq_number}</span>
+                    <button type="button" onClick={() => setLateBidderOpen(false)} className="text-slate-500 hover:text-slate-800 cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input
+                      value={lateBidderDraft.vendor_name}
+                      onChange={(e) => setLateBidderDraft({ ...lateBidderDraft, vendor_name: e.target.value })}
+                      placeholder="Vendor Name *"
+                      className="border border-slate-300 bg-white rounded px-2.5 py-1.5"
+                      required
+                    />
+                    <input
+                      value={lateBidderDraft.contact_name}
+                      onChange={(e) => setLateBidderDraft({ ...lateBidderDraft, contact_name: e.target.value })}
+                      placeholder="Contact Person"
+                      className="border border-slate-300 bg-white rounded px-2.5 py-1.5"
+                    />
+                    <input
+                      value={lateBidderDraft.contact_phone}
+                      onChange={(e) => setLateBidderDraft({ ...lateBidderDraft, contact_phone: e.target.value })}
+                      placeholder="Phone / Email *"
+                      className="border border-slate-300 bg-white rounded px-2.5 py-1.5"
+                      required
+                    />
+                    <button type="submit" className="px-3 py-1.5 rounded bg-[#043464] text-white font-semibold cursor-pointer">
+                      Add Bidder Column
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {activeRfq.quotes.some((q) => !q.vendor_id && q.vendor_promotion_status === 'pending_master') && (
+                <div className="mx-5 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
+                  <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Unlisted Vendor Gate (Pre-Award):</strong> This RFQ includes &quot;Others&quot; unlisted vendor(s) awaiting official registration in <strong>Vendor Master</strong>. You can enter &amp; compare all quotes now, but awarding an unlisted vendor is locked until Vendor Master entry is completed.
+                  </div>
+                </div>
+              )}
+
+              {quotesDraft.some((q) =>
+                (q.line_quotes || []).some((lq) => lq.is_alternate && !lq.alt_material_id)
+              ) && (
+                <div className="mx-5 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
+                  <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Alternate Material Gate (Pre-Award):</strong> Before awarding a vendor who specified an alternate material, select an existing SKU via <strong>From Master</strong> or click <strong>Add / Map in Master</strong> to register/map it in Material Master.
+                  </div>
+                </div>
+              )}
+
+              {(activeRfq.lines.some((l) => l.item_mode === 'provisional_stock' && !l.material_id) ||
+                activeRfq.quotes.some(
+                  (q) => q.is_awarded && (q.line_quotes || []).some((lq) => lq.is_alternate && !lq.alt_material_id)
+                )) && (
                 <div className="mx-5 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <strong>Unlisted Material Gate (Pre-PO):</strong> This quotation contains unlisted material(s) not yet in SPIND Material Master. Click <strong>Add to Material Master</strong> on the item row below before generating the Purchase Order.
+                    <strong>Unlisted Material Gate (Pre-PO):</strong> This quotation contains unlisted material(s) (or an unlisted alternate material on the awarded quote) not yet in SPIND Material Master. Click <strong>Add to Material Master</strong> / <strong>Add to Master</strong> below before generating the Purchase Order.
                   </div>
                 </div>
               )}
@@ -353,18 +611,38 @@ export default function RfqPage() {
                     <tr>
                       <th className="p-3 min-w-[200px]">PR Item</th>
                       <th className="p-3 text-right">Qty</th>
-                      {quotesDraft.map((q) => (
-                        <th key={q.vendor_id} className="p-3 min-w-[190px] border-l border-slate-200">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-bold text-[#043464]">{q.vendor_name}</span>
-                            {l1VendorId === q.vendor_id && (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-0.5">
-                                <Trophy className="w-3 h-3" /> L1
-                              </span>
-                            )}
-                          </div>
-                        </th>
-                      ))}
+                      {quotesDraft.map((q) => {
+                        const liveQ = activeRfq.quotes.find((aq) => aq.id === q.id) || q;
+                        const isPendingMaster = !liveQ.vendor_id && liveQ.vendor_promotion_status === 'pending_master';
+                        const hasAlternate = (q.line_quotes || []).some((lq) => lq.is_alternate);
+                        return (
+                          <th key={q.id} className="p-3 min-w-[230px] border-l border-slate-200">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-[#043464]">{liveQ.vendor_name}</span>
+                              {l1QuoteId === q.id && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-0.5">
+                                  <Trophy className="w-3 h-3" /> L1
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {liveQ.provisional_vendor_code && (
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">
+                                  {liveQ.provisional_vendor_code}
+                                </span>
+                              )}
+                              {isPendingMaster && (
+                                <span className="text-[10px] text-amber-700 font-medium">Pending Master</span>
+                              )}
+                              {hasAlternate && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                  Alt Material
+                                </span>
+                              )}
+                            </div>
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -386,8 +664,16 @@ export default function RfqPage() {
                         <td className="p-3 text-right font-semibold">{ln.qty} {ln.unit || 'TBD'}</td>
                         {quotesDraft.map((q, vi) => {
                           const lq = q.line_quotes[li] || {};
+                          const liveLq = (activeRfq.quotes.find((aq) => aq.id === q.id)?.line_quotes || [])[li] || lq;
+                          const altSourceMode = lq.alt_source_mode === 'catalog' ? 'catalog' : 'unlisted';
+                          const selectedAltMat = (db.materials || []).find(
+                            (m) => m.id === Number(lq.alt_material_id)
+                          );
+                          const altRmGrades = (db.raw_materials || []).filter(
+                            (r) => r.material_id === Number(lq.alt_material_id)
+                          );
                           return (
-                            <td key={q.vendor_id} className="p-3 border-l border-slate-200 space-y-1.5">
+                            <td key={q.id} className="p-3 border-l border-slate-200 space-y-2 align-top">
                               <div className="flex items-center gap-1">
                                 <span className="text-slate-500 w-10">Rate ₹</span>
                                 <input
@@ -418,6 +704,205 @@ export default function RfqPage() {
                                   />
                                 </label>
                               </div>
+
+                              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer pt-1 border-t border-slate-100">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(lq.is_alternate)}
+                                  onChange={(e) =>
+                                    patchQuoteLine(vi, li, {
+                                      is_alternate: e.target.checked,
+                                      alt_source_mode: lq.alt_source_mode || 'unlisted',
+                                    })
+                                  }
+                                />
+                                <span>Offering other / alternate material</span>
+                              </label>
+
+                              {lq.is_alternate && (
+                                <div className="p-2 rounded-lg bg-amber-50/90 border border-amber-200 space-y-1.5 text-[11px]">
+                                  <div className="flex gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        patchQuoteLine(vi, li, {
+                                          alt_source_mode: 'unlisted',
+                                          alt_material_id: null,
+                                          alt_material_code: '',
+                                        })
+                                      }
+                                      className={`flex-1 py-1 px-1.5 rounded font-semibold border cursor-pointer ${
+                                        altSourceMode === 'unlisted'
+                                          ? 'bg-amber-600 text-white border-amber-600'
+                                          : 'bg-white text-slate-700 border-amber-200'
+                                      }`}
+                                    >
+                                      Specify Other
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        patchQuoteLine(vi, li, {
+                                          alt_source_mode: 'catalog',
+                                        })
+                                      }
+                                      className={`flex-1 py-1 px-1.5 rounded font-semibold border cursor-pointer ${
+                                        altSourceMode === 'catalog'
+                                          ? 'bg-[#043464] text-white border-[#043464]'
+                                          : 'bg-white text-slate-700 border-amber-200'
+                                      }`}
+                                    >
+                                      From Master
+                                    </button>
+                                  </div>
+
+                                  {altSourceMode === 'catalog' ? (
+                                    <div className="space-y-1">
+                                      <select
+                                        value={lq.alt_material_id || ''}
+                                        onChange={(e) => {
+                                          const m = (db.materials || []).find(
+                                            (x) => x.id === Number(e.target.value)
+                                          );
+                                          patchQuoteLine(
+                                            vi,
+                                            li,
+                                            m
+                                              ? {
+                                                  alt_material_id: m.id,
+                                                  alt_material_code: m.material_code,
+                                                  alt_material_name: m.material_name,
+                                                  alt_material_type: m.material_type,
+                                                  alt_unit: m.unit_name || '',
+                                                  alt_hsn_code: m.hsn_code || '',
+                                                  alt_grade: '',
+                                                  gst_percent: Number(m.gst_percent || lq.gst_percent || 18),
+                                                }
+                                              : {
+                                                  alt_material_id: null,
+                                                  alt_material_code: '',
+                                                  alt_material_name: '',
+                                                  alt_material_type: '',
+                                                  alt_unit: '',
+                                                  alt_hsn_code: '',
+                                                  alt_grade: '',
+                                                }
+                                          );
+                                        }}
+                                        className="w-full border border-amber-300 bg-white rounded px-1.5 py-1 text-[11px]"
+                                      >
+                                        <option value="">-- Select Alternate SKU --</option>
+                                        {(db.materials || [])
+                                          .filter((m) => m.active !== false)
+                                          .map((m) => (
+                                            <option key={m.id} value={m.id}>
+                                              [{m.material_code}] {m.material_name} ({m.unit_name})
+                                            </option>
+                                          ))}
+                                      </select>
+                                      {selectedAltMat?.material_type === 'Raw Materials' &&
+                                        altRmGrades.length > 0 && (
+                                          <select
+                                            value={lq.alt_grade || ''}
+                                            onChange={(e) =>
+                                              patchQuoteLine(vi, li, { alt_grade: e.target.value })
+                                            }
+                                            className="w-full border border-amber-300 bg-white rounded px-1.5 py-1 text-[11px]"
+                                          >
+                                            <option value="">-- Select Grade --</option>
+                                            {altRmGrades.map((r) => (
+                                              <option key={r.id} value={r.grade}>
+                                                {r.grade}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        )}
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1">
+                                      <input
+                                        value={lq.alt_material_name || ''}
+                                        onChange={(e) =>
+                                          patchQuoteLine(vi, li, { alt_material_name: e.target.value })
+                                        }
+                                        placeholder="Offered Material Name *"
+                                        className="w-full border border-amber-300 bg-white rounded px-2 py-1"
+                                      />
+                                      <div className="grid grid-cols-2 gap-1">
+                                        <input
+                                          value={lq.alt_grade || ''}
+                                          onChange={(e) =>
+                                            patchQuoteLine(vi, li, { alt_grade: e.target.value })
+                                          }
+                                          placeholder="Brand / Grade"
+                                          className="w-full border border-amber-300 bg-white rounded px-1.5 py-1"
+                                        />
+                                        <input
+                                          value={lq.alt_unit || ''}
+                                          onChange={(e) =>
+                                            patchQuoteLine(vi, li, { alt_unit: e.target.value })
+                                          }
+                                          placeholder={`Unit (${ln.unit || 'Nos'})`}
+                                          className="w-full border border-amber-300 bg-white rounded px-1.5 py-1"
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <input
+                                    value={lq.alt_specs || ''}
+                                    onChange={(e) =>
+                                      patchQuoteLine(vi, li, { alt_specs: e.target.value })
+                                    }
+                                    placeholder="Specs / equivalence notes..."
+                                    className="w-full border border-amber-300 bg-white rounded px-2 py-1"
+                                  />
+
+                                  {altSourceMode === 'unlisted' && !lq.alt_material_id && (
+                                    <div className="flex items-center justify-between gap-1 pt-0.5">
+                                      {liveLq.alt_provisional_code ? (
+                                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold">
+                                          {liveLq.alt_provisional_code}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] text-amber-800 italic">
+                                          Required before award
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          try {
+                                            let targetProv = liveLq.alt_provisional_code;
+                                            let latestLq = liveLq;
+                                            if (!targetProv) {
+                                              const updated = updateRfqQuotes(activeRfq.id, quotesDraft);
+                                              setQuotesDraft(structuredClone(updated.quotes || []));
+                                              const savedQ = (updated.quotes || []).find((aq) => aq.id === q.id);
+                                              latestLq = savedQ?.line_quotes?.[li] || liveLq;
+                                              targetProv = latestLq.alt_provisional_code;
+                                            }
+                                            setPromoteLine({
+                                              provisional_code: targetProv,
+                                              material_name: latestLq.alt_material_name,
+                                              unit: latestLq.alt_unit || ln.unit,
+                                              grade: latestLq.alt_grade,
+                                              specs: latestLq.alt_specs,
+                                              estimated_rate: latestLq.rate,
+                                              gst_percent: latestLq.gst_percent,
+                                            });
+                                          } catch (err) {
+                                            toast.error(err.message);
+                                          }
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-[#043464] hover:bg-[#03274b] text-white text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        Add / Map in Master
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           );
                         })}
@@ -425,30 +910,74 @@ export default function RfqPage() {
                     ))}
                     <tr className="bg-slate-50 font-bold">
                       <td colSpan={2} className="p-3 text-right text-slate-700">Total Landed Cost (incl. GST)</td>
-                      {quotesDraft.map((q) => (
-                        <td key={q.vendor_id} className="p-3 border-l border-slate-200 text-sm text-[#043464] tabular-nums">
-                          <div>{formatCurrency(calcQuoteGrandTotal(q))}</div>
-                          <div className="mt-2">
-                            {q.is_awarded ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 text-xs font-bold">
-                                <Award className="w-3.5 h-3.5" /> Awarded
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  updateRfqQuotes(activeRfq.id, quotesDraft);
-                                  awardRfqVendor(activeRfq.id, q.vendor_id);
-                                  toast.success(`Awarded ${activeRfq.rfq_number} to ${q.vendor_name}`);
-                                }}
-                                className="px-2.5 py-1 rounded bg-[#043464] hover:bg-[#03274b] text-white text-xs font-semibold cursor-pointer"
-                              >
-                                Award Vendor
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      ))}
+                      {quotesDraft.map((q) => {
+                        const liveQ = activeRfq.quotes.find((aq) => aq.id === q.id) || q;
+                        const isPendingMaster = !liveQ.vendor_id || liveQ.vendor_promotion_status === 'pending_master';
+                        const isDisqualified = liveQ.vendor_promotion_status === 'disqualified';
+                        const hasUnlistedAlt = (q.line_quotes || []).some(
+                          (lq) => lq.is_alternate && !lq.alt_material_id
+                        );
+                        return (
+                          <td key={q.id} className="p-3 border-l border-slate-200 text-sm text-[#043464] tabular-nums">
+                            <div>{formatCurrency(calcQuoteGrandTotal(q))}</div>
+                            <div className="mt-2 space-y-1.5">
+                              {liveQ.is_awarded ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                  <Award className="w-3.5 h-3.5" /> Awarded
+                                </span>
+                              ) : isDisqualified ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-100 text-rose-800 text-xs font-semibold">
+                                  Disqualified (KYC)
+                                </span>
+                              ) : isPendingMaster ? (
+                                <>
+                                  <span
+                                    title="Complete Vendor Master entry before awarding"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-semibold"
+                                  >
+                                    <Lock className="w-3 h-3" /> Pending Vendor Master
+                                  </span>
+                                  {(currentRoleId === 'admin' || currentRoleId === 'master_admin') && (
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setPromoteVendorTarget(liveQ)}
+                                        className="px-2.5 py-1 rounded bg-[#043464] hover:bg-[#03274b] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Sparkles className="w-3 h-3" /> Register in Master
+                                      </button>
+                                    </div>
+                                  )}
+                                </>
+                              ) : hasUnlistedAlt ? (
+                                <span
+                                  title="Add alternate material to Material Master or select an existing Material Master SKU before awarding"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-semibold"
+                                >
+                                  <Lock className="w-3 h-3" /> Alt Material Not in Master
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    try {
+                                      const updated = updateRfqQuotes(activeRfq.id, quotesDraft);
+                                      awardRfqVendor(activeRfq.id, liveQ.id);
+                                      setQuotesDraft(structuredClone(updated.quotes || []));
+                                      toast.success(`Awarded ${activeRfq.rfq_number} to ${liveQ.vendor_name}`);
+                                    } catch (err) {
+                                      toast.error(err.message);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded bg-[#043464] hover:bg-[#03274b] text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  Award Vendor
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
                     </tr>
                   </tbody>
                 </table>
@@ -457,8 +986,13 @@ export default function RfqPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      updateRfqQuotes(activeRfq.id, quotesDraft);
-                      toast.success('Quotes saved');
+                      try {
+                        const updated = updateRfqQuotes(activeRfq.id, quotesDraft);
+                        setQuotesDraft(structuredClone(updated.quotes || []));
+                        toast.success('Quotes saved');
+                      } catch (err) {
+                        toast.error(err.message);
+                      }
                     }}
                     className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
@@ -475,6 +1009,37 @@ export default function RfqPage() {
         <PromoteMaterialModal
           provisionalItem={promoteLine}
           onClose={() => setPromoteLine(null)}
+          onSuccess={(res) => {
+            if (!res?.targetMaterial || !promoteLine?.provisional_code) return;
+            const mat = res.targetMaterial;
+            setQuotesDraft((prev) =>
+              prev.map((q) => ({
+                ...q,
+                line_quotes: (q.line_quotes || []).map((lq) =>
+                  lq.alt_provisional_code === promoteLine.provisional_code
+                    ? {
+                        ...lq,
+                        alt_source_mode: 'catalog',
+                        alt_material_id: mat.id,
+                        alt_material_code: mat.material_code,
+                        alt_material_name: mat.material_name,
+                        alt_material_type: mat.material_type,
+                        alt_unit: mat.unit_name || lq.alt_unit,
+                        alt_hsn_code: mat.hsn_code || lq.alt_hsn_code,
+                        alt_promotion_status: res.promoStatus,
+                      }
+                    : lq
+                ),
+              }))
+            );
+          }}
+        />
+      )}
+
+      {promoteVendorTarget && (
+        <PromoteVendorModal
+          unlistedVendor={promoteVendorTarget}
+          onClose={() => setPromoteVendorTarget(null)}
         />
       )}
     </Layout>

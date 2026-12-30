@@ -65,7 +65,7 @@ export function clearAllData() {
     stock_book: [],
     vendor_invoices: [],
     batch_sequences: {},
-    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, QC: 0, MA: 0, BILL: 0, PROV: 0 },
+    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, QC: 0, MA: 0, BILL: 0, PROV: 0, UVND: 0 },
     activity_logs: [],
   };
   saveDb(empty);
@@ -95,8 +95,8 @@ export function nextDocNumber(db, key, prefix) {
   db.doc_sequences = db.doc_sequences || {};
   const seq = (db.doc_sequences[key] || 0) + 1;
   db.doc_sequences[key] = seq;
-  return key === 'PROV'
-    ? `PROV-${String(seq).padStart(4, '0')}`
+  return key === 'PROV' || key === 'UVND'
+    ? `${key}-${String(seq).padStart(4, '0')}`
     : `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
 }
 

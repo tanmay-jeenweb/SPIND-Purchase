@@ -91,10 +91,26 @@ export default function Navbar({ title }) {
 
   const pendingPrCount = (db.purchase_requisitions || []).filter((p) => p.status === 'pending').length;
   const pendingPoCount = (db.purchase_orders || []).filter((p) => p.status === 'pending').length;
-  const pendingPromoCount = (db.purchase_requisitions || []).reduce(
+  const pendingPrMatPromoCount = (db.purchase_requisitions || []).reduce(
     (acc, pr) => acc + pr.items.filter((i) => i.item_mode === 'provisional_stock' && i.promotion_status === 'pending_promotion').length,
     0
   );
+  const pendingRfqAltPromoCount = (db.rfqs || []).reduce(
+    (acc, rfq) =>
+      acc +
+      (rfq.quotes || []).reduce(
+        (qAcc, q) =>
+          qAcc + (q.line_quotes || []).filter((lq) => lq.is_alternate && !lq.alt_material_id).length,
+        0
+      ),
+    0
+  );
+  const pendingMaterialPromoCount = pendingPrMatPromoCount + pendingRfqAltPromoCount;
+  const pendingVendorPromoCount = (db.rfqs || []).reduce(
+    (acc, rfq) => acc + (rfq.quotes || []).filter((q) => q.vendor_mode === 'unlisted_other' && !q.vendor_id && q.vendor_promotion_status === 'pending_master').length,
+    0
+  );
+  const pendingPromoCount = pendingMaterialPromoCount + pendingVendorPromoCount;
 
   const handleExport = () => {
     const json = exportDbJson();
@@ -194,6 +210,11 @@ export default function Navbar({ title }) {
                               {item.path === '/masters/provisional-queue' && pendingPromoCount > 0 && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
                                   {pendingPromoCount} pending
+                                </span>
+                              )}
+                              {item.path === '/masters/vendors' && pendingVendorPromoCount > 0 && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                  {pendingVendorPromoCount} new
                                 </span>
                               )}
                               {item.path === '/purchase/pr-approval' && pendingPrCount > 0 && (
