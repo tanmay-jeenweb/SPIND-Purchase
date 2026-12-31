@@ -52,7 +52,14 @@ export function getServicePoMatchPreview(poId) {
       };
     });
 
-  return { po, lines };
+  const billedLogIds = new Set(
+    (db.vendor_invoices || []).map((inv) => inv.service_log_id).filter(Boolean)
+  );
+  const availableLogs = (db.service_logs || [])
+    .filter((l) => l.po_id === po.id && !billedLogIds.has(l.id))
+    .sort((a, b) => b.id - a.id);
+
+  return { po, lines, available_logs: availableLogs };
 }
 
 export function getGrnMatchPreview(grnId) {
@@ -159,6 +166,7 @@ export function createVendorInvoice({ grnId, vendorInvoiceNo, invoiceDate, remar
 
 export function createServicePoInvoice({
   poId,
+  serviceLogId,
   vendorInvoiceNo,
   invoiceDate,
   serviceDate,
@@ -166,6 +174,9 @@ export function createServicePoInvoice({
   jobSheetNo,
   visitNumber,
   verifiedBy,
+  extraSparesAmount = 0,
+  partsChanged = false,
+  partsReplaced = [],
   remarks,
   lines,
 }) {
@@ -182,7 +193,8 @@ export function createServicePoInvoice({
     }
 
     const billingLines = (lines || []).filter((ln) => Number(ln.billed_amount) > 0);
-    if (billingLines.length === 0) {
+    const extraSpares = +Math.max(0, Number(extraSparesAmount) || 0).toFixed(2);
+    if (billingLines.length === 0 && extraSpares <= 0) {
       throw new Error('Enter Billing Amount > 0 for at least one service.');
     }
 
@@ -204,8 +216,16 @@ export function createServicePoInvoice({
       };
     });
 
+    const linkedLog = serviceLogId
+      ? (db.service_logs || []).find((l) => l.id === Number(serviceLogId))
+      : null;
+
+    const sparesGstPct = Number(billingLines[0]?.gst_percent ?? 18);
+    const extraSparesTotal = +(extraSpares + (extraSpares * sparesGstPct) / 100).toFixed(2);
+
     const matchStatus = hasAmountVariance ? 'Variance Flagged' : 'Service PO Matched';
-    const totalAmount = +evaluatedLines.reduce((s, x) => s + x.line_total, 0).toFixed(2);
+    const baseTotal = evaluatedLines.reduce((s, x) => s + x.line_total, 0);
+    const totalAmount = +(baseTotal + extraSparesTotal).toFixed(2);
     const billNo = nextDocNumber(db, 'BILL', 'BILL');
 
     const created = {
@@ -216,12 +236,17 @@ export function createServicePoInvoice({
       grn_number: 'No GRN (Service)',
       po_id: po.id,
       po_number: po.po_number,
+      service_log_id: linkedLog ? linkedLog.id : null,
+      service_log_number: linkedLog ? linkedLog.log_number : '',
       vendor_name: po.name,
-      service_date: serviceDate || invoiceDate || new Date().toISOString().split('T')[0],
-      technician_name: (technicianName || '').trim(),
-      job_sheet_no: (jobSheetNo || '').trim(),
-      visit_number: (visitNumber || '').trim(),
-      verified_by: (verifiedBy || '').trim(),
+      service_date: serviceDate || linkedLog?.service_date || invoiceDate || new Date().toISOString().split('T')[0],
+      technician_name: (technicianName || linkedLog?.technician_name || '').trim(),
+      job_sheet_no: (jobSheetNo || linkedLog?.job_sheet_no || '').trim(),
+      visit_number: (visitNumber || linkedLog?.visit_label || '').trim(),
+      verified_by: (verifiedBy || linkedLog?.verified_by || '').trim(),
+      parts_changed: Boolean(partsChanged || linkedLog?.parts_changed),
+      parts_replaced: partsReplaced.length > 0 ? partsReplaced : (linkedLog?.parts_replaced || []),
+      extra_spares_amount: extraSpares,
       vendor_invoice_no: vendorInvoiceNo.trim(),
       invoice_date: invoiceDate || new Date().toISOString().split('T')[0],
       match_status: matchStatus,

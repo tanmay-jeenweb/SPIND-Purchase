@@ -1119,6 +1119,7 @@ export function createSeedData() {
       },
     ],
     vendor_invoices: [],
+    service_logs: [],
     batch_sequences: {
       '001-26': 1,
     },
@@ -1131,6 +1132,7 @@ export function createSeedData() {
       QC: 1,
       MA: 0,
       BILL: 0,
+      SLOG: 0,
       PROV: 1,
       PSRV: 0,
       UVND: 0,

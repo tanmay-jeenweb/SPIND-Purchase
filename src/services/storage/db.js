@@ -17,12 +17,14 @@ export function loadDb() {
       return seed;
     }
     // Safe migration for Service Flow collections & units on existing localStorage
-    if (!Array.isArray(parsed.services) || !Array.isArray(parsed.assets)) {
+    if (!Array.isArray(parsed.services) || !Array.isArray(parsed.assets) || !Array.isArray(parsed.service_logs)) {
       const seed = createSeedData();
       if (!Array.isArray(parsed.services)) parsed.services = seed.services;
       if (!Array.isArray(parsed.assets)) parsed.assets = seed.assets;
+      if (!Array.isArray(parsed.service_logs)) parsed.service_logs = [];
       parsed.doc_sequences = {
         SRN: 0,
+        SLOG: 0,
         PSRV: 0,
         UVND: 0,
         ...(parsed.doc_sequences || {}),
@@ -85,8 +87,9 @@ export function clearAllData() {
     stock_batches: [],
     stock_book: [],
     vendor_invoices: [],
+    service_logs: [],
     batch_sequences: {},
-    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, SRN: 0, QC: 0, MA: 0, BILL: 0, PROV: 0, PSRV: 0, UVND: 0 },
+    doc_sequences: { PR: 0, RFQ: 0, PO: 0, GRN: 0, SRN: 0, SLOG: 0, QC: 0, MA: 0, BILL: 0, PROV: 0, PSRV: 0, UVND: 0 },
     activity_logs: [],
   };
   saveDb(empty);

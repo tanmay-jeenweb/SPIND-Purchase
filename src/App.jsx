@@ -18,6 +18,7 @@ import RfqPage from './pages/purchase/RfqPage';
 import PurchaseOrderListPage from './pages/purchase/PurchaseOrderListPage';
 import CreatePurchaseOrderPage from './pages/purchase/CreatePurchaseOrderPage';
 import PoApprovalPage from './pages/purchase/PoApprovalPage';
+import ServiceExecutionPage from './pages/purchase/ServiceExecutionPage';
 
 import GrnListPage from './pages/store/GrnListPage';
 import CreateGrnPage from './pages/store/CreateGrnPage';
@@ -28,6 +29,7 @@ import MaterialRemovePage from './pages/store/MaterialRemovePage';
 import StockStatusPage from './pages/stock/StockStatusPage';
 import StockBookPage from './pages/stock/StockBookPage';
 import VendorBillsPage from './pages/stock/VendorBillsPage';
+import ServiceReportsPage from './pages/stock/ServiceReportsPage';
 
 export default function App() {
   return (
@@ -56,6 +58,7 @@ export default function App() {
           <Route path="/purchase/orders/new" element={<CreatePurchaseOrderPage />} />
           <Route path="/purchase/orders/edit/:id" element={<CreatePurchaseOrderPage />} />
           <Route path="/purchase/po-approval" element={<PoApprovalPage />} />
+          <Route path="/purchase/service-execution" element={<ServiceExecutionPage />} />
 
           {/* Store & QC */}
           <Route path="/store/grn" element={<GrnListPage />} />
@@ -68,6 +71,7 @@ export default function App() {
           <Route path="/stock/status" element={<StockStatusPage />} />
           <Route path="/stock/book" element={<StockBookPage />} />
           <Route path="/stock/invoices" element={<VendorBillsPage />} />
+          <Route path="/stock/service-reports" element={<ServiceReportsPage />} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

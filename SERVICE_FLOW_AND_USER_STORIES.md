@@ -8,7 +8,7 @@ In **SPIND ERP (`SPIND-Purchase`)**, **Material (Goods) Procurement** follows:
 
 By contrast, **Service Procurement does NOT go through GRN or QC** (only physical Material purchases go through GRN, QC, and Stock Book). Instead, **Service Purchases** follow the exact same upstream requisition, RFQ, Master gate, and PO approval pipeline, and then move directly from **Approved Service PO → Direct Service Billing (2-Way Match: Service PO ↔ Service Invoice)**:
 
-`Service Master & Asset Tagging → Service Requisition (Service PR) → PR Approval → Service RFQ & Quote Comparison → Master Promotion Gate → Service Order (Service PO) → PO Approval → Service Execution → Direct Service PO Billing (No GRN)`
+`Service Master & Asset Tagging → Service Requisition (Service PR) → PR Approval → Service RFQ & Quote Comparison → Master Promotion Gate → Service Order (Service PO) → PO Approval → Service Execution & Spare Parts Log → Direct Service PO Billing (No GRN) → Service Reports (AMC / One-Time)`
 
 This lets the company purchase external services—such as **repairing a washing machine** or buying an **Annual Maintenance Contract (AMC)**—with full budget approvals, competitive bidding, tax compliance (SAC & GST), and invoice verification, while keeping `GRN Master`, `QC Inspection`, `Stock Status`, and `Stock Book` strictly for physical materials.
 
@@ -41,13 +41,13 @@ flowchart TD
     DirectSO --> CreateSO
 
     CreateSO --> SOApproval["8. Service PO Approval<br/>(PO / PR Approver)"]
-    SOApproval --> Execution["9. Vendor Executes Service<br/>(One-Time Job OR Scheduled AMC Visits — NO GRN / NO QC)"]
+    SOApproval --> Execution["9. Service Execution & Visit Log (SLOG-YYYY-XXXX — No GRN / No QC)<br/>Record One-Time Job OR Scheduled AMC Visit + Breakdown Call<br/>Track Any Spare Parts Changed (Included / Vendor Extra / Store Stock)"]
 
-    Execution --> DirectBill["10. Direct Service PO Billing (Vendor Bills — No GRN)<br/>Log Vendor Invoice, Service Date, Technician, Job Sheet #, Visit # & Sign-Off<br/>Match Billing Amount (₹) Directly Against Service PO Balance (No Qty Field)"]
+    Execution --> DirectBill["10. Direct Service PO Billing (Vendor Bills — No GRN)<br/>Link Service Log (Optional) or Enter Invoice, Job Sheet, Sign-Off & Billing Amount (₹)<br/>Include Any Extra Chargeable Spares -> Match Against Service PO Balance"]
 
     DirectBill --> AMCClose{"All Contract Balance Billed?"}
     AMCClose -->|"AMC Remaining Balance (Partially Billed)"| Execution
-    AMCClose -->|"100% Billed"| Closed(["Service PO Closed"])
+    AMCClose -->|"100% Billed"| Closed(["Service PO Closed -> Service Reports (AMC / One-Time / Asset Spares)"])
 ```
 
 ---
@@ -272,3 +272,26 @@ Mapped to `ROLES` in `src/data/seedData.js`:
 2. Form captures `Vendor Invoice No.`, `Invoice Date`, `Service Completion Date`, `Technician`, `Job Sheet / Report No.`, `AMC Visit / Milestone`, `Verified / Signed Off By`, and `Billing Amount (₹)` (no quantity field).
 3. Matches `Billing Amount (₹)` ≤ Service PO pending balance (`Service PO Matched` vs. `Variance Flagged`).
 4. Billing ₹2,200 of an ₹8,800 AMC moves the Service PO to `partially_billed` (leaving ₹6,600 pending); billing 100% moves it to `closed`.
+5. Supports linking a logged `SLOG-YYYY-XXXX` entry to auto-populate technician, job sheet, sign-off, and extra chargeable spares.
+
+---
+
+### Epic 6: Service Execution Log, Spare Parts Replaced & Service Reports
+
+#### US-11: Log Service Execution, AMC Visits & Spare Parts Replaced
+> **As a** Dept Requester / Maintenance Coordinator,
+> **I want** to record each completed One-Time repair or AMC visit (including whether any spare parts were changed and their source/warranty),
+> **So that** machine maintenance history, AMC schedules, and extra spare charges are tracked without using Material GRN.
+
+**Acceptance Criteria:**
+1. `Service Log & AMC Visits` lists Approved Service POs and auto-generates expected AMC preventive visit slots (`Visit Q1..Q4` / `M1..M12`) alongside Breakdown Call logging.
+2. Includes `Any Spare Parts Changed? (Yes / No)` with per-part rows supporting `Vendor Supplied (Included)`, `Vendor Supplied (Extra Chargeable)`, and `Issued from Company Store` (which deducts from the selected active batch and logs an `OUT` row in `Stock Book`).
+3. Tracks part warranty months/expiry and links seamlessly to `Vendor Bills`.
+
+#### US-12: View Service Reports (AMC, One-Time & Asset Spare History)
+> **As a** Purchase Manager / Admin,
+> **I want** dedicated Service Reports covering One-Time repairs, AMC visit progress/renewals, and asset-wise replaced spare parts,
+> **So that** I can monitor vendor SLA, catch expiring AMCs early, and audit total maintenance spend per machine.
+
+**Acceptance Criteria:**
+1. `Service Reports` provides KPIs and 4 views: `Service Register (All)` (filterable by `Service Type` and `Parts Changed Only`), `AMC Tracker` (days remaining, 30-day expiry warning, visit progress, 1-click `Renew`), `One-Time & Turnaround`, and `Asset & Spare Parts History`.

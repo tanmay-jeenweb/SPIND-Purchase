@@ -21,6 +21,7 @@ export default function VendorBillsPage() {
   useErp();
   const [searchParams] = useSearchParams();
   const poIdParam = searchParams.get('poId') || '';
+  const logIdParam = searchParams.get('logId') || '';
 
   const unbilledGrns = getUnbilledGrns();
   const unbilledServicePos = getUnbilledServicePOs();
@@ -40,22 +41,33 @@ export default function VendorBillsPage() {
   const [lines, setLines] = useState(initialPreview?.lines || []);
   const [previewInfo, setPreviewInfo] = useState(initialPreview);
 
+  const buildSrvFormFromLog = (preview, logIdStr) => {
+    const matchedLog = logIdStr
+      ? preview?.available_logs?.find((l) => l.id === Number(logIdStr))
+      : null;
+    return {
+      serviceLogId: matchedLog ? String(matchedLog.id) : '',
+      vendorInvoiceNo: '',
+      invoiceDate: new Date().toISOString().split('T')[0],
+      serviceDate: matchedLog?.service_date || new Date().toISOString().split('T')[0],
+      technicianName: matchedLog?.technician_name || '',
+      jobSheetNo: matchedLog?.job_sheet_no || '',
+      visitNumber: matchedLog?.visit_label || '',
+      verifiedBy: matchedLog?.verified_by || '',
+      extraSparesAmount: matchedLog ? String(matchedLog.extra_spares_amount || 0) : '0',
+      partsChanged: Boolean(matchedLog?.parts_changed),
+      partsReplaced: matchedLog?.parts_replaced || [],
+      remarks: '',
+    };
+  };
+
   // Service PO Direct Billing State (No GRN)
   const initialSrvPoId = poIdParam || (unbilledServicePos[0]?.id ? String(unbilledServicePos[0].id) : '');
   const initialSrvPreview = initialSrvPoId ? getServicePoMatchPreview(initialSrvPoId) : null;
   const [selectedSrvPoId, setSelectedSrvPoId] = useState(initialSrvPoId);
   const [srvPreview, setSrvPreview] = useState(initialSrvPreview);
   const [srvLines, setSrvLines] = useState(initialSrvPreview?.lines || []);
-  const [srvForm, setSrvForm] = useState({
-    vendorInvoiceNo: '',
-    invoiceDate: new Date().toISOString().split('T')[0],
-    serviceDate: new Date().toISOString().split('T')[0],
-    technicianName: '',
-    jobSheetNo: '',
-    visitNumber: '',
-    verifiedBy: '',
-    remarks: '',
-  });
+  const [srvForm, setSrvForm] = useState(() => buildSrvFormFromLog(initialSrvPreview, logIdParam));
 
   const selectGrn = (grnId) => {
     setSelectedGrnId(grnId);
@@ -85,7 +97,34 @@ export default function VendorBillsPage() {
     if (p) {
       setSrvPreview(p);
       setSrvLines(p.lines);
+      setSrvForm(buildSrvFormFromLog(p, ''));
     }
+  };
+
+  const applyServiceLog = (logIdStr) => {
+    const matched = srvPreview?.available_logs?.find((l) => l.id === Number(logIdStr));
+    if (!matched) {
+      setSrvForm((prev) => ({
+        ...prev,
+        serviceLogId: '',
+        extraSparesAmount: '0',
+        partsChanged: false,
+        partsReplaced: [],
+      }));
+      return;
+    }
+    setSrvForm((prev) => ({
+      ...prev,
+      serviceLogId: String(matched.id),
+      serviceDate: matched.service_date || prev.serviceDate,
+      technicianName: matched.technician_name || prev.technicianName,
+      jobSheetNo: matched.job_sheet_no || prev.jobSheetNo,
+      visitNumber: matched.visit_label || prev.visitNumber,
+      verifiedBy: matched.verified_by || prev.verifiedBy,
+      extraSparesAmount: String(matched.extra_spares_amount || 0),
+      partsChanged: Boolean(matched.parts_changed),
+      partsReplaced: matched.parts_replaced || [],
+    }));
   };
 
   const updateLine = (idx, field, val) => {
@@ -119,20 +158,13 @@ export default function VendorBillsPage() {
     try {
       const created = createServicePoInvoice({
         poId: selectedSrvPoId,
+        serviceLogId: srvForm.serviceLogId || null,
         ...srvForm,
         lines: srvLines,
       });
       toast.success(`${created.bill_number} posted directly against Service PO (${created.match_status})`);
       selectServicePo('');
-      setSrvForm((p) => ({
-        ...p,
-        vendorInvoiceNo: '',
-        technicianName: '',
-        jobSheetNo: '',
-        visitNumber: '',
-        verifiedBy: '',
-        remarks: '',
-      }));
+      setSrvForm(buildSrvFormFromLog(null, ''));
     } catch (err) {
       toast.error(err.message);
     }
@@ -164,6 +196,11 @@ export default function VendorBillsPage() {
           <div className="text-xs text-slate-500">{r.vendor_name} • {formatDate(r.invoice_date)}</div>
           {r.job_sheet_no && (
             <div className="text-[11px] text-teal-700">JS: {r.job_sheet_no} {r.visit_number ? `• ${r.visit_number}` : ''}</div>
+          )}
+          {r.parts_changed && (
+            <div className="text-[10px] font-bold text-amber-800">
+              {r.parts_replaced?.length || 1} Spare Part(s) Changed {r.extra_spares_amount > 0 ? `(+${formatCurrency(r.extra_spares_amount)})` : ''}
+            </div>
           )}
         </div>
       ),
@@ -359,6 +396,28 @@ export default function VendorBillsPage() {
               </div>
             ) : (
               <form onSubmit={handleSubmitService} className="p-5 space-y-4">
+                {srvPreview.available_logs?.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <strong className="text-teal-900">Link Completed Service Log (Optional):</strong>
+                      <span className="text-slate-600 ml-1">Auto-fills Technician, Job Sheet, Sign-off &amp; Replaced Spares.</span>
+                    </div>
+                    <select
+                      value={srvForm.serviceLogId}
+                      onChange={(e) => applyServiceLog(e.target.value)}
+                      className="border border-teal-300 bg-white rounded-lg px-3 py-1.5 font-semibold min-w-[260px]"
+                    >
+                      <option value="">-- Optional: Select Logged Service Visit --</option>
+                      {srvPreview.available_logs.map((lg) => (
+                        <option key={lg.id} value={lg.id}>
+                          {lg.log_number} ({lg.visit_label || lg.log_type}) — {lg.technician_name}
+                          {lg.parts_changed ? ` [${lg.parts_replaced?.length || 0} part(s)]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Service Vendor</label>
@@ -392,7 +451,18 @@ export default function VendorBillsPage() {
                     <label className="block text-xs font-semibold text-teal-800 mb-1">Verified / Signed Off By</label>
                     <input value={srvForm.verifiedBy} onChange={(e) => setSrvForm({ ...srvForm, verifiedBy: e.target.value })} placeholder="Dept Requester / Maint. Lead" className="w-full border border-teal-300 rounded-lg px-3 py-2" />
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-rose-800 mb-1">Extra Chargeable Spares (₹)</label>
+                    <input type="number" step="0.01" min="0" value={srvForm.extraSparesAmount} onChange={(e) => setSrvForm({ ...srvForm, extraSparesAmount: e.target.value })} className="w-full border border-rose-300 rounded-lg px-3 py-2 text-right font-semibold" />
+                  </div>
                 </div>
+
+                {srvForm.partsChanged && srvForm.partsReplaced?.length > 0 && (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950">
+                    <strong>Replaced Parts Logged:</strong>{' '}
+                    {srvForm.partsReplaced.map((pt) => `${pt.part_name}${pt.extra_cost > 0 ? ` (+₹${pt.extra_cost})` : ''}`).join(', ')}
+                  </div>
+                )}
 
                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-left text-xs">

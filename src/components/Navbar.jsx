@@ -50,6 +50,7 @@ const NAV_GROUPS = [
       { label: 'RFQ & Quote Comparison', path: '/purchase/rfq', desc: 'Float RFQs, compare L1 quotes & award' },
       { label: 'Purchase Orders (PO)', path: '/purchase/orders', desc: 'Convert PRs/RFQs to PO or create Direct PO' },
       { label: 'PO Approvals', path: '/purchase/po-approval', desc: 'Approve, reject & track PO revisions' },
+      { label: 'Service Log & AMC Visits', path: '/purchase/service-execution', desc: 'Log One-Time jobs, AMC visits & spare parts changed (No GRN)' },
     ],
   },
   {
@@ -71,6 +72,7 @@ const NAV_GROUPS = [
       { label: 'Stock Status (Material & Batch)', path: '/stock/status', desc: 'On-hand vs Minimum Balance & batch breakdown' },
       { label: 'Stock Book Ledger', path: '/stock/book', desc: 'Complete IN / OUT running balance ledger' },
       { label: 'Vendor Bills & 3-Way Match', path: '/stock/invoices', desc: 'Goods 3-Way Match (PO↔GRN↔Bill) & Direct Service PO Billing (No GRN)' },
+      { label: 'Service Reports (AMC / One-Time)', path: '/stock/service-reports', desc: 'AMC tracker, One-Time turnaround & Asset spare parts history' },
     ],
   },
 ];

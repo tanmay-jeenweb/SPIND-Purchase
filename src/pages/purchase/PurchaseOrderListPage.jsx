@@ -130,13 +130,22 @@ export default function PurchaseOrderListPage() {
           )}
           {['approved', 'partially_received', 'partially_billed'].includes(row.effective_status) && !row.has_newer_approved_revision && (
             row.po_category === 'service' ? (
-              <button
-                type="button"
-                onClick={() => navigate(`/stock/invoices?poId=${row.id}`)}
-                className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <PackageCheck className="w-3 h-3" /> Bill Service PO
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/purchase/service-execution?poId=${row.id}`)}
+                  className="px-2.5 py-1 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-xs font-semibold cursor-pointer"
+                >
+                  Log Service / Parts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/stock/invoices?poId=${row.id}`)}
+                  className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <PackageCheck className="w-3 h-3" /> Bill Service PO
+                </button>
+              </>
             ) : (
               <button
                 type="button"

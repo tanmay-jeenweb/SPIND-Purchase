@@ -23,6 +23,7 @@ import { getAllPOs } from '../services/repositories/poRepo';
 import { getPendingQcDocuments } from '../services/repositories/grnQcRepo';
 import { getStockSummaryByMaterial } from '../services/repositories/stockRepo';
 import { getProvisionalQueue, getProvisionalServicesQueue } from '../services/repositories/masterRepo';
+import { getServiceReportsData } from '../services/repositories/serviceLogRepo';
 import { formatCurrency, formatDate } from '../utils/formatters';
 
 export default function Dashboard() {
@@ -38,6 +39,7 @@ export default function Dashboard() {
   const provisionalServiceQueue = getProvisionalServicesQueue().filter((p) => p.promotion_status === 'pending_promotion');
 
   const rfqs = db.rfqs || [];
+  const serviceReport = getServiceReportsData();
   const pendingPrApproval = prs.filter((p) => p.status === 'pending');
   const openRfqCount = rfqs.filter((r) => r.status !== 'closed').length;
   const openPos = pos.filter(
@@ -113,6 +115,12 @@ export default function Dashboard() {
             className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs"
           >
             <Wrench className="w-4 h-4" /> Raise Service PR (Repair/AMC)
+          </Link>
+          <Link
+            to="/stock/service-reports"
+            className="px-4 py-2 rounded-lg bg-white border border-teal-300 hover:bg-teal-50 text-teal-800 text-sm font-semibold flex items-center gap-1.5"
+          >
+            <Wrench className="w-4 h-4" /> Service Reports ({serviceReport.kpis.activeAmcs} AMC)
           </Link>
           <Link
             to="/purchase/orders/new"
